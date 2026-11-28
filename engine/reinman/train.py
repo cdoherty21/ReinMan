@@ -95,14 +95,18 @@ def fit_candidate(train: list[RaceSample], valid: list[RaceSample]) -> tuple[Ens
     return ens, artifact
 
 
+MIN_RACE_DAYS = 10  # spread over enough days that the test set is not one afternoon
+
+
 def train_and_maybe_promote(db: Database, end: str | None = None, force_register: bool = False) -> dict:
     samples = build_dataset(db, end=end)
     min_train = min(POLICY.min_train_races, 200)
     min_holdout = min(POLICY.min_valid_races, 50)
     required = max(math.ceil(min_train / 0.70), math.ceil(min_holdout / 0.15))
-    if len(samples) < required or len({s.race_date for s in samples}) < 10:
-        msg = {"status": "insufficient_data", "races": len(samples),
-               "required": required}
+    days = len({s.race_date for s in samples})
+    if len(samples) < required or days < MIN_RACE_DAYS:
+        msg = {"status": "insufficient_data", "races": len(samples), "required": required,
+               "race_days": days, "race_days_required": MIN_RACE_DAYS}
         log_event(db, None, "training_skipped", msg)
         return msg
     train, valid, test = split(samples)
