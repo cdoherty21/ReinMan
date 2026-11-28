@@ -43,3 +43,9 @@ These branches are kept (not deleted) because they are the only record of what r
 | When (UTC) | Commit | Workflow run | What it did |
 |---|---|---|---|
 | 22:48 | `0d98f86` | reinman-maintenance #3 (`exclude-non-races`) | Marked 4 Kentucky Derby futures pools that the PuntersEdge board had been stored as races (`KY_DERBY_FUTURES-20261126-2`, `KY_DERBY_SIRE_FUTURES-20261126-1`, `KY_DERBY_SIRE_FUTURES-20261127-1`, `KY_DERBY_FUTURES-20261127-2`; post time 2027-05-02) as `status='not_a_race'`, cancelled. Nothing deleted. They made the Today tab show races "to run" on finished days. The reader now skips such entries. (Run #2 failed before touching data: the command was not registered.) |
+
+## 2026-11-28 — races with results marked official (from `main`)
+
+| When (UTC) | Commit | Workflow run | What it did |
+|---|---|---|---|
+| 21:24 | `8168399` | reinman-maintenance #4 (`settle-resulted-races`) | Marked 44 races from 2026-11-23 (FL 8, MNR 7, MVR 10, PRX 9, ZIA 10) `status='official'`. Each already had an official result stored, but stayed `scheduled` because its result was saved before its card. Only the status changed. Training and form history only use official races, so these were invisible until now. Ingest now marks such races official itself. |
