@@ -118,6 +118,8 @@ def store_card(db: Database, card: dict, source: str | None = None, fresh: dict 
                     (parse_iso(r["post_time"]) - parse_iso(prev_race["post_time"])).total_seconds()) >= 180:
                 reasons.append("post_time")
         status = "cancelled" if r.get("is_cancelled") else (prev_race or {}).get("status", "scheduled")
+        if prev_race is None and status == "scheduled" and db.one("SELECT 1 FROM results WHERE race_id=?", [rid]):
+            status = "official"  # its result arrived before the card
         race_row = {
             "race_id": rid, "meet_id": meet["meet_id"], "track_id": meet["track_id"],
             "race_date": meet["race_date"], "race_number": r["race_number"], "post_time": r.get("post_time"),

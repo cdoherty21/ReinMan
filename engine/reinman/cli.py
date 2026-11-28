@@ -374,6 +374,17 @@ def exclude_non_races(db: Database) -> dict:
     return {"marked_not_a_race": [r["race_id"] for r in rows]}
 
 
+def settle_resulted_races(db: Database) -> dict:
+    """One-off data fix: races that have an official result stored but were left
+    'scheduled' (their result arrived before the card) are marked official, so training
+    and form history use them. Nothing else changes. Idempotent."""
+    rows = db.query("SELECT r.race_id FROM races r WHERE r.status='scheduled' AND r.is_cancelled=0 "
+                    "AND EXISTS (SELECT 1 FROM results s WHERE s.race_id=r.race_id) ORDER BY r.race_id")
+    for r in rows:
+        db.execute("UPDATE races SET status='official' WHERE race_id=? AND status='scheduled'", [r["race_id"]])
+    return {"marked_official": [r["race_id"] for r in rows]}
+
+
 def canonicalize_people(db: Database) -> dict:
     """One-time repair: rewrite stored jockey/trainer ids from their names with the same
     rule ingest now uses (``util.person_key``), so one person has one id everywhere."""
@@ -416,7 +427,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c in ("init", "monitor", "lock", "grade", "stats", "backtest", "documents-ready", "news",
               "canonicalize-people", "d1-usage", "stables-refresh", "free-pp-collect",
-              "exclude-non-races"):
+              "exclude-non-races", "settle-resulted-races"):
         sub.add_parser(c)
     for c in ("daily", "train"):
         sub.add_parser(c).add_argument("--force", action="store_true", help="run even if it ran recently")
@@ -467,6 +478,7 @@ def main(argv=None) -> int:
         "stables-refresh": lambda: guarded(db, "stables", 20, False, lambda: stables.refresh(db)),
         "news": lambda: job(db, "news", news.refresh, db),
         "exclude-non-races": lambda: job(db, "exclude_non_races", exclude_non_races, db),
+        "settle-resulted-races": lambda: job(db, "settle_resulted_races", settle_resulted_races, db),
         "canonicalize-people": lambda: bulk(db, "canonicalize-people",
                                             lambda: job(db, "canonicalize_people", canonicalize_people, db)),
         "daily": lambda: guarded(db, "daily_cycle", 12, a.force, lambda: daily(db)),

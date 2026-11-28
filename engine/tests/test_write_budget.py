@@ -236,3 +236,26 @@ def test_exclude_non_races_runs_from_the_command_line(tmp_path, monkeypatch):
     path = tmp_path / "r.db"
     assert cli.main(["--db", f"sqlite:///{path}", "init"]) == 0
     assert cli.main(["--db", f"sqlite:///{path}", "exclude-non-races"]) == 0
+    assert cli.main(["--db", f"sqlite:///{path}", "settle-resulted-races"]) == 0
+
+
+def test_race_loaded_after_its_result_is_official(db):
+    # Results can arrive before the card (e.g. a card imported later). The race must still
+    # count as official so training and form history see it.
+    post = "2026-11-23T18:00:00.000Z"
+    card = _card(post, d="2026-11-23")
+    ingest.store_results(db, card["meet"], [{"race_number": 1, "finishers": [
+        {"program_number": "1", "horse_name": "Horse 1", "finish_position": 1}]}], "puntersedge")
+    ingest.store_card(db, card, "puntersedge")
+    assert db.scalar("SELECT status FROM races WHERE race_id='AQU-20261123-1'") == "official"
+
+
+def test_settle_resulted_races_repairs_stored_ones(db):
+    post = "2026-11-23T18:00:00.000Z"
+    card = _card(post, d="2026-11-23")
+    ingest.store_card(db, card, "puntersedge")
+    db.execute("INSERT INTO results (race_id, source) VALUES ('AQU-20261123-1', 'puntersedge')")
+    assert db.scalar("SELECT status FROM races") == "scheduled"
+    assert cli.settle_resulted_races(db)["marked_official"] == ["AQU-20261123-1"]
+    assert db.scalar("SELECT status FROM races") == "official"
+    assert _writes(db, lambda: cli.settle_resulted_races(db)) == 0
