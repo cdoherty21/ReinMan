@@ -206,6 +206,7 @@ const LATEST_PRED = `COALESCE((SELECT prediction_id FROM locks WHERE race_id = r
   (SELECT MAX(prediction_id) FROM predictions WHERE race_id = r.race_id))`;
 
 const routes: [string, RegExp, Handler][] = [
+  ["GET", /^\/api\/tracks$/, async (_req, env) => json({ tracks: await all(env.DB, "SELECT track_id, name FROM tracks ORDER BY name, track_id") })],
   [
     "GET",
     /^\/api\/today$/,
