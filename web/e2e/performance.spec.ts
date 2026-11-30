@@ -42,3 +42,32 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole("heading", { name: "Model Learning & Audit" })).toBeVisible();
   });
 }
+
+test("select a racetrack by name from the Performance overview", async ({ page }) => {
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") {
+      return route.fulfill({ json: { authenticated: true, authRequired: true } });
+    }
+    if (path === "/api/tracks") {
+      return route.fulfill({ json: { tracks: [{ track_id: "AQU", name: "Aqueduct" }] } });
+    }
+    if (path === "/api/performance") {
+      return route.fulfill({ json: { computed_at: null, stats: null, tracks: [] } });
+    }
+    if (path === "/api/models") return route.fulfill({ json: { models: [], events: [], backtests: [] } });
+    if (path === "/api/intelligence") return route.fulfill({ json: { leaders: [], headlines: [] } });
+    if (path === "/api/actual-wagers") return route.fulfill({ json: { rows: [] } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/performance");
+  const track = page.getByRole("combobox", { name: "Racetrack" });
+  await track.fill("aque");
+  await expect(page.getByRole("option", { name: /Aqueduct/ })).toBeVisible();
+  const selected = page.waitForRequest(request => request.url().includes("/api/performance?track=AQU"));
+  await track.press("Enter");
+  await selected;
+  await expect(track).toHaveValue("Aqueduct");
+  await page.getByRole("button", { name: "All racetracks" }).click();
+  await expect(track).toHaveValue("");
+});

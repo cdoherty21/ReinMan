@@ -96,3 +96,14 @@ Today separates unresolved races from results and reports missing post times.
 A scratched top pick remains identifiable alongside the official winner, and
 the horse details still link to The Stables. The API groups runner data once
 per race to avoid repeated scans across the day’s entire field list.
+
+### Retrying a failed document scan
+
+The document library can queue a failed scan again using its stored file. The
+conditional update affects only the selected failed document. Repeating the
+request while it is pending writes zero rows. The existing scanner picks up the
+queued document and applies the same write-budget rules.
+
+The Performance overview now uses the same keyboard-accessible racetrack
+search as Race History. Wager history and its breakdown label unavailable
+payoffs explicitly instead of displaying the stored placeholder as a return.

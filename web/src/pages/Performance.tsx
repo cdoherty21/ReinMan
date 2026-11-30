@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "../main";
-import { History } from "./History";
+import { History, TrackSearch } from "./History";
 import { api, fmtDate, money, pct, signedPct, stamp, todayET, useApi, wagerLabel } from "../lib";
 import { HorseSelection, Empty, ErrorBox, Loading } from "./common";
 import { CalibrationChart, PLChart } from "./Charts";
@@ -45,8 +45,9 @@ export function Performance({ history = false, historyTrack = "", dimension = ""
 function PerformanceOverview() {
   const [track, setTrack] = useState("");
   const { data, error } = useApi<{ computed_at: string | null; stats: Stats | null; tracks: { track_id: string; name: string | null }[] }>(
-    `/api/performance${track ? `?track=${track}` : ""}`,
+    `/api/performance${track ? `?track=${encodeURIComponent(track)}` : ""}`,
   );
+  const { data: directory } = useApi<{ tracks: { track_id: string; name: string | null }[] }>("/api/tracks");
   const [dim, setDim] = useState("track");
   const [view, setView] = useState<"wagers" | "picks">("wagers");
   const s = data?.stats;
@@ -59,13 +60,10 @@ function PerformanceOverview() {
             Every locked selection, graded against official results. {data?.computed_at ? `Updated ${stamp(data.computed_at)}.` : ""}
           </p>
         </div>
-        <label className="select">
-          <span className="sr-only">Racetrack</span>
-          <select value={track} onChange={(e) => setTrack(e.target.value)}>
-            <option value="">All racetracks</option>
-            {data?.tracks.map((t) => <option key={t.track_id} value={t.track_id}>{t.name || t.track_id}</option>)}
-          </select>
-        </label>
+        <div>
+          <TrackSearch tracks={directory?.tracks ?? data?.tracks ?? []} selected={track} onSelect={setTrack} />
+          {track && <button className="btn ghost small" onClick={() => setTrack("")}>All racetracks</button>}
+        </div>
       </div>
       {error && <ErrorBox error={error} />}
       {!data && !error && <Loading />}

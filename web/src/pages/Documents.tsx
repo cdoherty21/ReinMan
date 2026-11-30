@@ -24,6 +24,9 @@ export function Documents() {
   const [track, setTrack] = useState("");
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<string[]>([]);
+  const [retrying, setRetrying] = useState<number | null>(null);
+  const [retryMessage, setRetryMessage] = useState("");
+  const [retryError, setRetryError] = useState("");
   const [open, setOpen] = useState<number | null>(null);
 
   const awaitingScan = data?.rows.some((doc) => doc.status === "pending") ?? false;
@@ -32,6 +35,21 @@ export function Documents() {
     const timer = window.setInterval(reload, 5000);
     return () => window.clearInterval(timer);
   }, [awaitingScan, reload]);
+
+  async function retry(doc: Doc) {
+    setRetrying(doc.id);
+    setRetryMessage("");
+    setRetryError("");
+    try {
+      await api(`/api/documents/${doc.id}/retry`, { method: "POST", body: "{}" });
+      setRetryMessage(`${doc.filename} queued for another scan.`);
+      reload();
+    } catch (error) {
+      setRetryError(error instanceof Error ? error.message : "Could not queue the retry.");
+    } finally {
+      setRetrying(null);
+    }
+  }
 
   async function upload() {
     setBusy(true);
@@ -133,6 +151,8 @@ export function Documents() {
 
       <section className="card">
         <h2>Document library</h2>
+        {retryMessage && <p role="status">{retryMessage}</p>}
+        {retryError && <ErrorBox error={retryError} />}
         {error && <ErrorBox error={error} />}
         {!data && !error && <Loading />}
         {data && data.rows.length === 0 && <Empty>No documents yet.</Empty>}
@@ -142,7 +162,9 @@ export function Documents() {
               <thead><tr><th>Uploaded</th><th>File</th><th>Status</th><th>Found</th><th></th></tr></thead>
               <tbody>
                 {data.rows.map((d) => (
-                  <DocRow key={d.id} d={d} open={open === d.id} onToggle={() => setOpen(open === d.id ? null : d.id)} />
+                  <DocRow key={d.id} d={d} open={open === d.id}
+                    onToggle={() => setOpen(open === d.id ? null : d.id)}
+                    onRetry={() => retry(d)} retrying={retrying} />
                 ))}
               </tbody>
             </table>
@@ -153,7 +175,9 @@ export function Documents() {
   );
 }
 
-function DocRow({ d, open, onToggle }: { d: Doc; open: boolean; onToggle: () => void }) {
+function DocRow({ d, open, onToggle, onRetry, retrying }: {
+  d: Doc; open: boolean; onToggle: () => void; onRetry: () => void; retrying: number | null;
+}) {
   const s = d.summary;
   const found = !s || s.waiting_for_race ? null : s.canonical_import
     ? `Imported ${s.cards} card(s), ${s.official} official result(s)`
@@ -169,7 +193,10 @@ function DocRow({ d, open, onToggle }: { d: Doc; open: boolean; onToggle: () => 
             d.status === "error" ? <span className="neg">{d.error || "Scan failed"}</span> : <span className="pos">{s?.historical_import ? "Historical data recognized" : "Scanned"}</span>}
         </td>
         <td className="small">{s?.message || found || "—"}</td>
-        <td><a className="btn ghost small" href={`/api/documents/${d.id}/file?download`}>Download</a>{d.status === "processed" && <button className="btn ghost small" aria-expanded={open} onClick={onToggle}>{open ? "Hide" : "Details"}</button>}</td>
+        <td><a className="btn ghost small" href={`/api/documents/${d.id}/file?download`}>Download</a>{d.status === "processed" && <button className="btn ghost small" aria-expanded={open} onClick={onToggle}>{open ? "Hide" : "Details"}</button>}
+          {d.status === "error" && <button className="btn ghost small" onClick={onRetry} disabled={retrying !== null}
+            aria-label={`Retry scan for ${d.filename}`}>{retrying === d.id ? "Queuing…" : "Retry scan"}</button>}
+        </td>
       </tr>
       {open && <tr className="analysis"><td colSpan={5}><DocDetail id={d.id} summary={s} /></td></tr>}
     </>
