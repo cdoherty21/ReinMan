@@ -111,3 +111,22 @@ describe("locked horse predictions", () => {
     expect(settled.predictions[0].finish_position).toBe(1);
   });
 });
+
+it("the Worker locks the latest complete prediction when a newer snapshot lacks wagers", async () => {
+  const { sqlite } = database();
+  sqlite.exec(`
+    INSERT INTO races(race_id,track_id,race_date,race_number,post_time,source,status)
+    VALUES ('lock-fixture','AQU','2099-11-10',1,'2099-11-10T18:00:00Z','fixture','scheduled');
+    INSERT INTO predictions(prediction_id,race_id,model_version,created_at,reason,top1,most_likely,confidence,confidence_score,decision,take,inputs_hash,data_notes)
+    VALUES (1,'lock-fixture','model','2020-01-01T17:00:00Z','fixture','1','1','Low',0,'pass','fixture','a',NULL),
+           (2,'lock-fixture','model','2020-01-01T17:30:00Z','fixture','1','1','Low',0,'play','fixture','b','{"expected_wagers":1}');
+    INSERT INTO prediction_runners(prediction_id,program_number,horse_name,rank,win_prob,place_prob,show_prob,exp_finish,fair_odds)
+    VALUES (1,'1','Alpha',1,0.3,0.5,0.7,2,2.33), (2,'1','Alpha',1,0.3,0.5,0.7,2,2.33);
+    UPDATE races SET post_time='2020-01-01T18:00:00Z' WHERE race_id='lock-fixture';
+  `);
+  const { lockDue } = await import("./index");
+  const db = { prepare: (sql: string) => ({ run: async () => ({ meta: { changes: sqlite.prepare(sql).run().changes } }) }) };
+  expect(await lockDue(db as unknown as D1Database)).toBe(1);
+  expect(await lockDue(db as unknown as D1Database)).toBe(0);
+  expect(sqlite.prepare("SELECT prediction_id FROM locks").get()?.prediction_id).toBe(1);
+});

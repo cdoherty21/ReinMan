@@ -165,3 +165,11 @@ Settings shows dated, aggregate request and matching counts from the latest
 supplemental data job. Counts include retries and separate unmatched races and
 conflicts from matches. The endpoint validates and returns those count fields
 without returning provider payloads or other job details.
+
+### Complete prediction snapshots
+
+Both lock paths now select the newest complete pre-post snapshot. The reader
+checks the recorded ranking and, when the snapshot carries expected totals,
+requires all runner predictions and wagers. An interrupted write cannot
+replace the last usable snapshot. Original partial rows remain available for
+audit, and an identical lock request writes nothing.

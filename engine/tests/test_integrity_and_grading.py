@@ -73,6 +73,9 @@ def test_lock_grade_and_stats(db):
     predict.predict_date(db, "2026-11-24")
     pid = db.scalar("SELECT prediction_id FROM predictions")
     top1 = db.scalar("SELECT top1 FROM predictions")
+    assert predict.lock_due(db) == 0
+    time.sleep(2.2)
+    assert predict.lock_due(db) == 1
     # add a hypothetical wager on the locked snapshot to exercise grading
     db.insert("wagers", {"prediction_id": pid, "race_id": "AQU-20261124-1", "legs": ["AQU-20261124-1"],
                          "wager_type": "WIN", "structure": "straight", "selection": top1, "combos": 1,
@@ -80,9 +83,6 @@ def test_lock_grade_and_stats(db):
     db.insert("wagers", {"prediction_id": pid, "race_id": "AQU-20261124-1", "legs": ["AQU-20261124-1"],
                          "wager_type": "EXACTA", "structure": "straight", "selection": f"{top1}-2 2-{top1}",
                          "combos": 2, "base_amount": 1.0, "cost": 2.0, "est_prob": 0.2})
-    assert predict.lock_due(db) == 0
-    time.sleep(2.2)
-    assert predict.lock_due(db) == 1
     with pytest.raises(sqlite3.DatabaseError):
         db.execute("DELETE FROM locks")
     fins = [{"program_number": top1, "horse_name": "W", "finish_position": 1, "win_payoff": 5.0, "place_payoff": 3.0,
@@ -205,11 +205,11 @@ def test_grade_all_skips_races_without_results(db, monkeypatch):
     ingest.store_card(db, _card(_future(1)), "t")
     predict.predict_date(db, "2026-11-24")
     pid = db.scalar("SELECT prediction_id FROM predictions")
+    time.sleep(1.2)
+    assert predict.lock_due(db) == 1
     db.insert("wagers", {"prediction_id": pid, "race_id": "AQU-20261124-1", "legs": ["AQU-20261124-1"],
                          "wager_type": "WIN", "structure": "straight", "selection": "1", "combos": 1,
                          "base_amount": 2.0, "cost": 2.0, "est_prob": 0.4})
-    time.sleep(1.2)
-    assert predict.lock_due(db) == 1
 
     def boom(*a, **k):
         raise AssertionError("RaceResult built for a race with no result")
@@ -328,3 +328,28 @@ def test_market_comparisons_use_the_same_live_field_and_winners():
     assert result["market_log_loss"] == pytest.approx(0.6931471805599453)
     assert result["uniform_log_loss"] == pytest.approx(0.4054651081081644)
     assert result["public_favorite_win_pct"] == 0
+
+
+def test_lock_and_snapshot_selection_skip_partial_writes(db):
+    rid = "AQU-20261124-1"
+    ingest.store_card(db, _card(_future(3600)), "fixture")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 1
+    complete_id = db.scalar("SELECT prediction_id FROM predictions")
+    row = db.one("SELECT * FROM predictions WHERE prediction_id=?", [complete_id])
+    del row["prediction_id"]
+    row["data_notes"] = {"coverage": {"runners": 4}, "expected_wagers": 1}
+    partial_id = db.insert("predictions", row)
+    runners = db.query("SELECT * FROM prediction_runners WHERE prediction_id=?", [complete_id])
+    db.insert_many("prediction_runners", [dict(runner, prediction_id=partial_id) for runner in runners])
+    assert predict.last_snapshots(db, [rid])[rid]["row"]["prediction_id"] == complete_id
+
+    original_time = datetime.fromisoformat(row["created_at"].replace("Z", "+00:00"))
+    post = to_iso(original_time + timedelta(seconds=1))
+    db.execute("UPDATE races SET post_time=? WHERE race_id=?", [post, rid])
+    # Advance the test clock past post without sleeping.
+    from unittest.mock import patch
+
+    with patch.object(predict, "now_iso", return_value=to_iso(original_time + timedelta(seconds=2))):
+        assert predict.lock_due(db) == 1
+        assert predict.lock_due(db) == 0
+    assert db.scalar("SELECT prediction_id FROM locks WHERE race_id=?", [rid]) == complete_id

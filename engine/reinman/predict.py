@@ -150,7 +150,8 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
                                "events": [(e["program_number"], e["kind"], e["url"], e["confirmed"]) for e in events]})
     return {"race": race, "selection": sel, "runners": runner_rows, "wagers": wagers, "p": p, "q": q,
             "progs": progs, "pace": pace, "inputs_hash": inputs_hash,
-            "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage}, "odds_basis": "live" if market is live_odds else
+            "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage},
+                           "odds_basis": "live" if market is live_odds else
                            "morning_line" if market is not None else "none",
                            "odds_as_of": odds_as_of, "watch": watch,
                            "news_events": news_events.as_notes(events)}}
@@ -162,14 +163,30 @@ STALE_MIN = 10
 SELECTION_KEYS = ("top1", "top2", "top3", "most_likely", "value_pick", "dark_horse", "decision", "confidence")
 
 
+COMPLETE_PREDICTION = """
+    EXISTS (SELECT 1 FROM prediction_runners top
+            WHERE top.prediction_id=p.prediction_id AND top.program_number=p.top1)
+    AND (p.top2 IS NULL OR EXISTS (SELECT 1 FROM prediction_runners second
+        WHERE second.prediction_id=p.prediction_id AND second.program_number=p.top2))
+    AND (p.top3 IS NULL OR EXISTS (SELECT 1 FROM prediction_runners third
+        WHERE third.prediction_id=p.prediction_id AND third.program_number=p.top3))
+    AND (SELECT COUNT(*) = COALESCE(
+          CASE WHEN json_valid(p.data_notes) THEN json_extract(p.data_notes,'$.coverage.runners') END, COUNT(*))
+         FROM prediction_runners pr WHERE pr.prediction_id=p.prediction_id)
+    AND (SELECT COUNT(*) = COALESCE(
+          CASE WHEN json_valid(p.data_notes) THEN json_extract(p.data_notes,'$.expected_wagers') END, COUNT(*))
+         FROM wagers w WHERE w.prediction_id=p.prediction_id)
+"""
+
+
 def last_snapshots(db: Database, race_ids: list[str]) -> dict[str, dict]:
     """The latest stored snapshot of each race, with its probabilities and wagers."""
     out: dict[str, dict] = {}
     for i in range(0, len(race_ids), 90):
         chunk = race_ids[i:i + 90]
         marks = ",".join("?" for _ in chunk)
-        rows = db.query(f"SELECT p.* FROM predictions p JOIN (SELECT race_id, MAX(prediction_id) AS id FROM predictions "
-                        f"WHERE race_id IN ({marks}) GROUP BY race_id) m ON p.prediction_id=m.id", chunk)
+        rows = db.query(f"SELECT p.* FROM predictions p JOIN (SELECT p.race_id, MAX(p.prediction_id) AS id FROM predictions p "
+                        f"WHERE p.race_id IN ({marks}) AND {COMPLETE_PREDICTION} GROUP BY p.race_id) m ON p.prediction_id=m.id", chunk)
         for r in rows:
             out[r["race_id"]] = {"row": r, "probs": {}, "wagers": set()}
         ids = [r["prediction_id"] for r in rows]
@@ -239,7 +256,8 @@ def record(db: Database, model_version: str, a: dict, reason: str, last: dict | 
             "top1": s["top1"], "top2": s["top2"], "top3": s["top3"], "most_likely": s["most_likely"],
             "value_pick": s["value_pick"], "dark_horse": s["dark_horse"], "confidence": s["confidence"],
             "confidence_score": s["confidence_score"], "decision": s["decision"],
-            "pace": a["pace"], "take": s["take"], "inputs_hash": a["inputs_hash"], "data_notes": a["data_notes"]})
+            "pace": a["pace"], "take": s["take"], "inputs_hash": a["inputs_hash"],
+            "data_notes": {**a["data_notes"], "expected_wagers": len(a["wagers"])}})
     except Exception as e:  # noqa: BLE001 — post time passed between analysis and insert
         log.warning("prediction for %s rejected: %s", race["race_id"], e)
         return None
@@ -350,8 +368,8 @@ def lock_due(db: Database) -> int:
                    "WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ?", [now])
     n = 0
     for d in due:
-        p = db.one("SELECT prediction_id FROM predictions WHERE race_id=? AND created_at < ? "
-                   "ORDER BY created_at DESC, prediction_id DESC LIMIT 1", [d["race_id"], d["post_time"]])
+        p = db.one("SELECT p.prediction_id FROM predictions p WHERE p.race_id=? AND p.created_at < ? "
+                   f"AND {COMPLETE_PREDICTION} ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1", [d["race_id"], d["post_time"]])
         if p:
             db.insert("locks", {"race_id": d["race_id"], "prediction_id": p["prediction_id"]}, verb="INSERT OR IGNORE")
             n += 1
