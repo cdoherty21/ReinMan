@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from collections import defaultdict
 from datetime import date, timedelta
-from urllib.error import HTTPError, URLError
+from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -15,7 +16,9 @@ from ..reconcile import RaceMatcher, local_day, store_observation
 
 
 class ProviderError(Exception):
-    pass
+    def __init__(self, http_code: int | None = None):
+        self.http_code = http_code
+        super().__init__()
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -36,6 +39,7 @@ def http_status(code):
 
 class RacingAPI:
     auth = "X-API-Key"
+    blocked_statuses = frozenset(("limited", "rejected", "restricted"))
 
     def __init__(self):
         self.key = os.getenv(self.secret, "").strip()
@@ -43,25 +47,37 @@ class RacingAPI:
         self.remaining = 32
 
     def get(self, path, **params):
-        if not self.remaining:
+        if self.status in self.blocked_statuses:
             raise ProviderError
-        self.remaining -= 1
         query = f"?{urlencode(params)}" if params else ""
         value = f"Bearer {self.key}" if self.auth == "Authorization" else self.key
-        try:
-            payload = authenticated_json(f"{self.base}/{path}{query}", {self.auth: value})
+        for attempt in range(2):
+            if not self.remaining:
+                raise ProviderError
+            self.remaining -= 1
+            try:
+                payload = authenticated_json(f"{self.base}/{path}{query}", {self.auth: value})
+            except HTTPError as error:
+                self.status = http_status(error.code)
+                if attempt == 0 and self.remaining and error.code in (500, 502, 503, 504):
+                    time.sleep(1)
+                    continue
+                raise ProviderError(error.code) from None
+            except OSError:
+                self.status = "unavailable"
+                if attempt == 0 and self.remaining:
+                    time.sleep(1)
+                    continue
+                raise ProviderError from None
+            except ValueError:
+                self.status = "unavailable"
+                raise ProviderError from None
             if (not isinstance(payload, dict) or not isinstance(payload.get("data"), (dict, list))
                     or payload.get("success") is False):
                 self.status = "unavailable"
                 raise ProviderError
-        except HTTPError as error:
-            self.status = http_status(error.code)
-            raise ProviderError from None
-        except (OSError, URLError, ValueError):
-            self.status = "unavailable"
-            raise ProviderError from None
-        self.status = "connected"
-        return payload
+            self.status = "connected"
+            return payload
 
 
 def finishers(rows, name_key, position_key="position"):
@@ -126,7 +142,14 @@ class APIHorseRacing(RacingAPI):
                 number = int(number[1]) if number else None
                 if not matcher.needs_result(course, number):
                     continue
-                detail = self.get(f"races/{quote(str(race['race_id']), safe='')}/result")["data"]
+                try:
+                    detail = self.get(f"races/{quote(str(race['race_id']), safe='')}/result")["data"]
+                except ProviderError as error:
+                    if error.http_code not in (404, 410):
+                        raise
+                    # A listed result can be withdrawn before its detail is fetched.
+                    self.status = "connected"
+                    continue
                 if detail.get("race_id") != race["race_id"] or detail.get("date") != day:
                     continue
                 if record := result_record(race, course, finishers(detail.get("result") or [], "horse")):
@@ -170,7 +193,7 @@ def collect_source(db, provider, day):
     """Reject competing provider IDs for the same race before persisting."""
     counts = {"matched": 0, "unmatched": 0, "conflicts": 0}
     groups = defaultdict(dict)
-    if not provider.key:
+    if not provider.key or provider.status in provider.blocked_statuses:
         return counts
     matcher = RaceMatcher(db, day)
     try:

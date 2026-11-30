@@ -25,3 +25,7 @@ against a unique horse name on that race's card, including cards imported later.
 Country suffixes are part of the match. Grading waits when a finisher remains
 unresolved. Historical feature loading also withholds a race when a winner's
 identity is unresolved. Matching at read time preserves the original result row.
+
+An exotic ticket with any winning combination missing its payoff follows the
+same two-day grace period as other unpriced wagers. Performance totals exclude
+unpriced stakes and returns and report the count separately from refunds.

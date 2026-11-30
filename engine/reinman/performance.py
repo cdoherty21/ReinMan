@@ -80,17 +80,18 @@ def _drawdown_and_streak(seq: list[tuple[str, float, bool]]) -> tuple[float, int
 
 def wager_metrics(rows: list[dict]) -> dict:
     rows = sorted(rows, key=lambda r: (r["graded_at"], r["wager_id"]))
-    wagered = sum(r["cost"] for r in rows)
-    returned = sum(r["payout"] for r in rows)
+    priced = [r for r in rows if r["status"] != "unpriced"]
+    wagered = sum(r["cost"] for r in priced)
+    returned = sum(r["payout"] for r in priced)
     won = [r for r in rows if r["status"] == "won"]
-    seq = [(r["graded_at"], r["payout"] - r["cost"], r["status"] == "lost") for r in rows]
+    seq = [(r["graded_at"], r["payout"] - r["cost"], r["status"] == "lost") for r in priced]
     mdd, streak = _drawdown_and_streak(seq)
     decided = [r for r in rows if r["status"] in ("won", "lost", "partial_refund")]
     return {
         "wagers": len(rows), "won": len(won), "hit_pct": len(won) / len(decided) if decided else None,
         "wagered": round(wagered, 2), "returned": round(returned, 2), "net": round(returned - wagered, 2),
         "roi": (returned - wagered) / wagered if wagered else None,
-        "refunded": sum(1 for r in rows if r["status"] in ("refunded", "unpriced")),
+        "refunded": sum(1 for r in priced if r["status"] == "refunded"), "unpriced": len(rows) - len(priced),
         "avg_est_ev": sum((r["ev"] or 0) for r in rows) / len(rows) if rows else None,
         "max_drawdown": mdd, "longest_losing_streak": streak,
     }
@@ -155,7 +156,9 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
             runners_by_prediction[runner["prediction_id"]].append(runner)
 
     for r in graded:
-        winners = set(json.loads(r["details"] or "{}").get("winners", []))
+        details = json.loads(r["details"] or "{}")
+        winners = set(details.get("winners", []))
+        scratched = set(details.get("scratched", []))
         model_w += int(r["top1_finish"] == 1)
         runners = runners_by_race[r["race_id"]]
         mls = [x for x in runners if x["ml_odds"] is not None]
@@ -163,17 +166,21 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
             ml_n += 1
             fav = min(mls, key=lambda x: x["ml_odds"])
             ml_w += int(entry(fav["program_number"]) in winners)
-        pr = runners_by_prediction[r["prediction_id"]]
+        pr = [runner for runner in runners_by_prediction[r["prediction_id"]]
+              if entry(runner["program_number"]) not in scratched]
         live = [x for x in pr if x["odds_source"] == "live" and x["odds_used"] is not None]
         if live and len(live) == len(pr):
             pf = min(live, key=lambda x: x["odds_used"])
             pub_w += int(entry(pf["program_number"]) in winners)
             pub_n += 1
         if pr and all(x["market_prob"] is not None for x in pr) and r["log_loss"] is not None:
-            pm = sum(x["market_prob"] for x in pr if entry(x["program_number"]) in winners)
-            ll_market.append(-math.log(max(pm, 1e-9)))
-            ll_model.append(r["log_loss"])
-            ll_uniform.append(math.log(len(pr)))
+            total = sum(x["market_prob"] for x in pr)
+            winning_runners = [x for x in pr if entry(x["program_number"]) in winners]
+            if total > 0 and winning_runners:
+                pm = sum(x["market_prob"] for x in winning_runners) / total
+                ll_market.append(-math.log(max(pm, 1e-9)))
+                ll_model.append(r["log_loss"])
+                ll_uniform.append(math.log(len(pr) / len(winning_runners)))
     n = len(graded)
     return {
         "races": n,
@@ -227,7 +234,7 @@ def compute(db: Database, track_id: str | None = None) -> dict:
     # P/L series (by race date)
     series = []
     cum_w = cum_p = 0.0
-    by_date_w = _group(wagers, lambda r: r["race_date"])
+    by_date_w = _group([r for r in wagers if r["status"] != "unpriced"], lambda r: r["race_date"])
     by_date_p = _group([r for r in graded if _priced_win_pick(r)], lambda r: r["race_date"])
     for d in sorted(set(by_date_w) | set(by_date_p)):
         cum_w += sum(r["payout"] - r["cost"] for r in by_date_w.get(d, []))

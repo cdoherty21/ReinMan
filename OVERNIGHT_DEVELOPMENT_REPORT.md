@@ -63,3 +63,21 @@ Market benchmarks now fetch the runner and prediction fields in batches of up
 to 90 keys per D1 query. In the 181-race regression fixture this reduced the
 benchmark reads from 362 calls to six while preserving the expected benchmark
 results. This measures query calls rather than production latency.
+
+### Hypothetical wagers with incomplete payoffs
+
+Exotic tickets with a winning combination that lacks an official payoff wait
+through the existing grace period even when another combination has a published
+payoff. Performance reports unavailable payoffs separately from refunds and
+excludes those tickets from hypothetical financial totals.
+
+The market and uniform log-loss benchmarks now use the live field after
+scratches and count all winning runners for dead heats. This puts the benchmark
+and model log-loss on the same outcome.
+
+### Supplemental collection recovery
+
+Supplemental feeds get one bounded retry on a transient server or connection
+failure, within the existing request budget. A rate limit or access rejection
+stops further requests to that provider for the current run. APIHorseRacing
+continues through the card when a listed race detail has been withdrawn.

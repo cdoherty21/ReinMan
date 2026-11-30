@@ -140,7 +140,7 @@ def grade_wager(w: dict, results: dict[str, RaceResult], now: datetime) -> dict 
                 unpriced = True
             else:
                 payout += pay
-    if unpriced and payout == 0:
+    if unpriced:
         return _unpriced(w, settle, now)
     total = round(payout + refund, 2)
     status = "won" if payout > 0 else "refunded" if refund >= w["cost"] - 1e-9 else \

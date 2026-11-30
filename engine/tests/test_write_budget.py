@@ -339,3 +339,55 @@ def test_api_horse_racing_fetches_detail_for_unsettled_card(db, monkeypatch):
     assert requested == ["results/2026-11-24", "races/rc_valid/result"]
     assert db.scalar("SELECT COUNT(*) FROM results") == 0
     assert db.scalar("SELECT status FROM races") == "scheduled"
+
+
+def test_supplemental_provider_recovers_from_transient_and_missing_detail(db, monkeypatch):
+    from urllib.error import HTTPError
+
+    from reinman.sources import racing_apis
+
+    card = _card("2026-11-24T18:30:00Z")
+    ingest.store_card(db, card, "puntersedge")
+    monkeypatch.setenv("APIHORSERACING_KEY", "test")
+    monkeypatch.setattr(racing_apis.time, "sleep", lambda _: None)
+    source = racing_apis.APIHorseRacing()
+    requested = []
+
+    def get(url, headers):
+        requested.append(url)
+        if len(requested) == 1:
+            raise HTTPError(url, 503, "fixture", {}, None)
+        if url.endswith("/results/2026-11-24"):
+            return {"data": [{"country": "USA", "date": "2026-11-24", "course": "Aqueduct", "races": [
+                {"race_id": rid, "result_available": True, "name": "Race 1 - Maiden"}
+                for rid in ("withdrawn", "available")
+            ]}]}
+        if url.endswith("/withdrawn/result"):
+            raise HTTPError(url, 404, "fixture", {}, None)
+        return {"data": {"race_id": "available", "date": "2026-11-24",
+                         "result": [{"horse": "Horse 1", "position": 1}, {"horse": "Horse 2", "position": 2}]}}
+
+    monkeypatch.setattr(racing_apis, "authenticated_json", get)
+    assert racing_apis.collect_source(db, source, "2026-11-24")["matched"] == 1
+    assert source.status == "connected"
+    assert source.remaining == 28
+    assert len(requested) == 4
+
+
+def test_supplemental_rate_limit_does_not_retry(monkeypatch):
+    from urllib.error import HTTPError
+
+    import pytest
+    from reinman.sources import racing_apis
+
+    def limited(url, _):
+        raise HTTPError(url, 429, "fixture", {}, None)
+
+    monkeypatch.setattr(racing_apis, "authenticated_json", limited)
+    source = racing_apis.APIHorseRacing()
+    with pytest.raises(racing_apis.ProviderError):
+        source.get("results/2026-11-24")
+    assert source.status == "limited"
+    with pytest.raises(racing_apis.ProviderError):
+        source.get("results/2026-11-25")
+    assert source.remaining == 31
