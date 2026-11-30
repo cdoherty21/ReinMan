@@ -33,14 +33,21 @@ def _surface(s):
     return {"D": "Dirt", "T": "Turf", "S": "Synthetic"}.get(s or "", "Unknown")
 
 
+def _priced_win_pick(row: dict) -> bool:
+    return row["status"] == "graded" and (
+        row["top1_finish"] != 1 or row["top1_win_payoff"] is not None
+    )
+
+
 def pick_metrics(rows: list[dict]) -> dict:
     graded = [r for r in rows if r["status"] == "graded"]
     n = len(graded)
     wins = sum(1 for r in graded if r["top1_finish"] == 1)
     places = sum(1 for r in graded if r["top1_finish"] and r["top1_finish"] <= 2)
     shows = sum(1 for r in graded if r["top1_finish"] and r["top1_finish"] <= 3)
-    returned = sum(r["top1_win_payoff"] or 0 for r in graded)
-    wagered = 2.0 * n
+    priced = [r for r in graded if _priced_win_pick(r)]
+    returned = sum(r["top1_win_payoff"] or 0 for r in priced)
+    wagered = 2.0 * len(priced)
     ll = [r["log_loss"] for r in graded if r["log_loss"] is not None]
     br = [r["brier"] for r in graded if r["brier"] is not None]
     odds = [r["top1_odds"] for r in graded if r["top1_odds"] is not None]
@@ -52,7 +59,7 @@ def pick_metrics(rows: list[dict]) -> dict:
         "wins": wins, "win_pct": wins / n if n else None,
         "place_pct": places / n if n else None, "show_pct": shows / n if n else None,
         "winner_in_top3_pct": top3 / n if n else None,
-        "flat_win_wagered": wagered, "flat_win_returned": round(returned, 2),
+        "flat_win_unpriced": n - len(priced), "flat_win_wagered": wagered, "flat_win_returned": round(returned, 2),
         "flat_win_net": round(returned - wagered, 2), "flat_win_roi": (returned - wagered) / wagered if wagered else None,
         "avg_odds": sum(odds) / len(odds) if odds else None,
         "log_loss": sum(ll) / len(ll) if ll else None, "brier": sum(br) / len(br) if br else None,
@@ -97,6 +104,7 @@ def _group(rows, keyf):
 
 
 def calibration(db: Database, lock_rows: list[dict], bins: int = 10) -> list[dict]:
+    lock_rows = [r for r in lock_rows if r["status"] in ("graded", "top1_scratched")]
     if not lock_rows:
         return []
     winners = {r["race_id"]: set(json.loads(r["details"] or "{}").get("winners", [])) for r in lock_rows}
@@ -125,7 +133,7 @@ def calibration(db: Database, lock_rows: list[dict], bins: int = 10) -> list[dic
 
 def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
     """Model vs morning-line favorite, public (tote) favorite and market probabilities."""
-    model_w = ml_w = pub_w = pub_n = 0
+    model_w = ml_w = ml_n = pub_w = pub_n = 0
     ll_model, ll_market, ll_uniform = [], [], []
     for r in lock_rows:
         if r["status"] != "graded":
@@ -134,7 +142,8 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
         model_w += int(r["top1_finish"] == 1)
         runners = db.query("SELECT program_number, ml_odds FROM runners WHERE race_id=? AND scratched=0", [r["race_id"]])
         mls = [x for x in runners if x["ml_odds"] is not None]
-        if mls:
+        if runners and len(mls) == len(runners):
+            ml_n += 1
             fav = min(mls, key=lambda x: x["ml_odds"])
             ml_w += int(entry(fav["program_number"]) in winners)
         pr = db.query("SELECT program_number, odds_used, odds_source, market_prob, win_prob FROM prediction_runners "
@@ -153,7 +162,7 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
     return {
         "races": n,
         "model_top_pick_win_pct": model_w / n if n else None,
-        "ml_favorite_win_pct": ml_w / n if n else None,
+        "ml_favorite_win_pct": ml_w / ml_n if ml_n else None, "ml_favorite_races": ml_n,
         "public_favorite_win_pct": pub_w / pub_n if pub_n else None, "public_favorite_races": pub_n,
         "paired_races_with_market": len(ll_model),
         "model_log_loss": sum(ll_model) / len(ll_model) if ll_model else None,
@@ -203,7 +212,7 @@ def compute(db: Database, track_id: str | None = None) -> dict:
     series = []
     cum_w = cum_p = 0.0
     by_date_w = _group(wagers, lambda r: r["race_date"])
-    by_date_p = _group(graded, lambda r: r["race_date"])
+    by_date_p = _group([r for r in graded if _priced_win_pick(r)], lambda r: r["race_date"])
     for d in sorted(set(by_date_w) | set(by_date_p)):
         cum_w += sum(r["payout"] - r["cost"] for r in by_date_w.get(d, []))
         cum_p += sum((r["top1_win_payoff"] or 0) - 2.0 for r in by_date_p.get(d, []))

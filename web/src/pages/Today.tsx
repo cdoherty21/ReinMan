@@ -24,11 +24,15 @@ function PlayOutcome({ r, now }: { r: RaceRow; now: number }) {
   if (isUpcoming(r, now)) return <span className="tag">Upcoming</span>;
   const bets = r.wagers ?? [];
   if (!bets.length || bets.some((b) => b.status == null)) return <span className="muted small">Result pending</span>;
+  if (bets.some((b) => b.status === "unpriced" || b.payout == null)) {
+    return <span className="muted small">Payoff unavailable</span>;
+  }
   const cost = bets.reduce((t, b) => t + b.cost, 0);
   const back = bets.reduce((t, b) => t + (b.payout ?? 0), 0);
-  const net = back - cost;
+  const net = Math.round((back - cost) * 100) / 100;
   if (bets.every((b) => b.status === "refunded")) return <span className="muted small">Refunded</span>;
-  return <span className={net >= 0 ? "pos" : "neg"}><b>{net >= 0 ? "Won" : "Lost"}</b> {money(Math.abs(net))}</span>;
+  if (net === 0) return <span className="muted small">Break even</span>;
+  return <span className={net > 0 ? "pos" : "neg"}><b>{net > 0 ? "Won" : "Lost"}</b> {money(Math.abs(net))}</span>;
 }
 
 function PlaysList({ rows, now }: { rows: RaceRow[]; now: number }) {
