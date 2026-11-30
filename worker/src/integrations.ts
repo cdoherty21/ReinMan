@@ -15,16 +15,40 @@ const STATUS_VALUES = new Set(["connected", "missing", "unchecked", "rejected", 
 
 type Json = (body: unknown, status?: number) => Response;
 
+function collectionReport(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 2).flatMap((row: unknown) => {
+    if (!row || typeof row !== "object") return [];
+    const fields = row as Record<string, unknown>;
+    const { date, requests, matched, unmatched, conflicts } = fields;
+    const isCount = (count: unknown): count is number =>
+      typeof count === "number" && Number.isSafeInteger(count) && count >= 0;
+    if (!isCount(matched) || !isCount(unmatched) || !isCount(conflicts)) return [];
+    return [{
+      date: typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : null,
+      requests: isCount(requests) ? requests : null,
+      matched, unmatched, conflicts,
+    }];
+  });
+}
+
 export async function integrations(req: Request, url: URL, db: D1Database, token: string | undefined, json: Json) {
   if (req.method === "GET" && url.pathname === "/api/integrations") {
     const run = await db.prepare(
       "SELECT finished_at, details FROM job_runs WHERE job='integrations' AND status='ok' ORDER BY id DESC LIMIT 1",
     ).first<{ finished_at: string; details: string }>();
-    const connections = run ? JSON.parse(run.details).connections : null;
-    const statuses = Object.fromEntries(Object.keys(providers).map((id) => [
-      id, STATUS_VALUES.has(connections?.[id]) ? connections[id] : "unchecked",
+    let report: { connections?: Record<string, string>; collections?: Record<string, unknown> } = {};
+    if (run) {
+      try { report = JSON.parse(run.details) ?? {}; } catch { /* Older or incomplete job logs. */ }
+    }
+    const statuses = Object.fromEntries(Object.keys(providers).map(id => {
+      const status = report.connections?.[id];
+      return [id, typeof status === "string" && STATUS_VALUES.has(status) ? status : "unchecked"];
+    }));
+    const collections = Object.fromEntries(Object.keys(providers).map(id => [
+      id, collectionReport(report.collections?.[id]),
     ]));
-    return json({ statuses, checkedAt: run?.finished_at ?? null, rotationEnabled: Boolean(token) });
+    return json({ statuses, collections, checkedAt: run?.finished_at ?? null, rotationEnabled: Boolean(token) });
   }
 
   if (!token) return json({ error: "Manage this key in GitHub Actions Secrets." }, 503);

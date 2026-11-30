@@ -40,3 +40,25 @@ describe("integration credentials", () => {
     );
   });
 });
+
+it("returns collection counters without exposing arbitrary job details", async () => {
+  const date = "2026-11-29";
+  const run = { finished_at: date, details: JSON.stringify({
+    connections: { sportstatsapi: "connected" },
+    collections: { sportstatsapi: [
+      { date, requests: 4, matched: 8, unmatched: 2, conflicts: 1, privateBody: "must stay private" },
+      { date: "2026-11-30", matched: 2, unmatched: 0, conflicts: 0 },
+    ] },
+  }) };
+  const database = { prepare: () => ({ first: async () => run }) } as unknown as D1Database;
+  const endpoint = new URL("/api/integrations", url);
+  const report = await integrations(new Request(endpoint), endpoint, database, undefined, json);
+  expect(await report.json()).toMatchObject({ statuses: { sportstatsapi: "connected" }, collections: {
+    sportstatsapi: [
+      { date, requests: 4, matched: 8, unmatched: 2, conflicts: 1 },
+      { date: "2026-11-30", requests: null, matched: 2, unmatched: 0, conflicts: 0 },
+    ],
+  } });
+  const second = await integrations(new Request(endpoint), endpoint, database, undefined, json);
+  expect(await second.text()).not.toContain("privateBody");
+});

@@ -432,3 +432,26 @@ def test_new_wager_settlement_marks_performance_cache_stale(db):
     db.insert("wager_grades", {"wager_id": 1, "status": "lost", "payout": 0,
                               "graded_at": "2026-01-01T11:00:00Z"})
     assert stats_stale(db) is True
+
+
+def test_integration_health_reports_dated_requests(db, monkeypatch):
+    from types import SimpleNamespace
+
+    from reinman import integrations
+
+    providers = ("HorseRacingAPI", "APIHorseRacing", "SportStatsAPI")
+    for factory, name in zip(providers, ("horseracingapi", "apihorseracing", "sportstatsapi")):
+        monkeypatch.setattr(integrations, factory,
+                            lambda name=name: SimpleNamespace(name=name, remaining=32, status="connected"))
+    monkeypatch.setattr(integrations, "probe", lambda *_a, **_k: "missing")
+
+    def collect(_db, provider, _day):
+        provider.remaining -= 2
+        return {"matched": 1, "unmatched": 0, "conflicts": 0}
+
+    monkeypatch.setattr(integrations, "collect_source", collect)
+    report = integrations.refresh(db, "2026-11-28", "2026-11-29", "2026-11-30")
+    assert report["collections"]["sportstatsapi"] == [
+        {"date": day, "requests": 2, "matched": 1, "unmatched": 0, "conflicts": 0}
+        for day in ("2026-11-29", "2026-11-30")
+    ]
