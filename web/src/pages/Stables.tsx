@@ -1,9 +1,17 @@
 import { Component, type ReactNode, useEffect, useState } from "react";
-import { api, useApi } from "../lib";
+import { api, pct, useApi } from "../lib";
 import { Link } from "../main";
 import { ErrorBox, Loading } from "./common";
 
+type LockedPrediction = {
+  race_id: string; race_date: string; track_id: string; race_number: number;
+  model_version: string; rank: number; win_prob: number;
+  scratched: number; is_cancelled: number; finish_position: number | null;
+};
+
 type Horse = {
+  predictions?: LockedPrediction[];
+
   horse_id: string; horse_name: string; trainer_name?: string; jockey_name?: string;
   sire?: string; dam?: string; dam_sire?: string; favorite: number;
   identity: Record<string, string>; biography?: {foaling_year?:number;foaling_date?:string;source?:string;dam?:string;sire?:string;sire_sire?:string;sire_dam?:string;dam_sire?:string;dam_dam?:string;reported_country?:string;reported_sex?:string}; record?: {starts:number; wins:number; places:number; shows:number; recent:number[]; classification:string; confidence:string; reason:string; weakness:string};
@@ -49,6 +57,33 @@ function HorseCard({horse,featured=false,selected,onSelect}:{horse:Horse;feature
     <div className="stable-controls"><Link to={href(horse)}>View profile →</Link>{onSelect && <button className="btn ghost small" onClick={()=>onSelect(horse)}>{selected?"Remove":"Compare"}</button>}</div>
   </div></article>;
 }
+function PredictionHistory({ predictions }: { predictions: LockedPrediction[] }) {
+  const evaluated = predictions.filter(row => !row.scratched && !row.is_cancelled && row.finish_position !== null);
+  const wins = evaluated.filter(row => row.finish_position === 1).length;
+  const expectedWins = evaluated.reduce((total, row) => total + row.win_prob, 0);
+  return (
+    <section className="card">
+      <h2>Locked prediction history</h2>
+      {evaluated.length > 0 && <p className="small">
+        Recorded wins {wins} of {evaluated.length} · Expected wins {expectedWins.toFixed(1)} from locked probabilities
+      </p>}
+      <p className="small muted">Up to 50 recent locked predictions.</p>
+      <div className="stable-table">
+        <table>
+          <thead><tr><th>Race</th><th>Model</th><th>Rank</th><th>Win probability</th><th>Finish</th></tr></thead>
+          <tbody>{predictions.map(row => (
+            <tr key={row.race_id}>
+              <td><Link to={"/race/" + encodeURIComponent(row.race_id)}>{row.race_date} · {row.track_id} R{row.race_number}</Link></td>
+              <td>{row.model_version}</td><td>{row.rank}</td><td>{pct(row.win_prob)}</td>
+              <td>{row.is_cancelled ? "Cancelled" : row.scratched ? "Scratched" : row.finish_position ?? "Pending"}</td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function Profile({id}:{id:string}) {
   const {data:horse,error,reload}=useApi<Horse>("/api/stables/horse/"+encodeURIComponent(id));
   const [busy,setBusy]=useState(false),[saveError,setSaveError]=useState("");
@@ -65,6 +100,7 @@ function Profile({id}:{id:string}) {
     <section className="card"><h2>Racing preferences</h2><p className="small muted">Recorded top-three finishes by condition. Small samples are preliminary.</p>{Object.entries(horse.preferences||{}).map(([k,v])=><div className="stable-bar" key={k}><span>{k}</span><progress value={v.itm} max={v.starts}/><span>{v.itm}/{v.starts}</span></div>)}</section>
     <section className="card"><h2>Health and equipment intelligence</h2>{horse.news?.filter(n=>["health","equipment","scratch"].includes(n.kind)).length?<ul>{horse.news.filter(n=>["health","equipment","scratch"].includes(n.kind)).map((n,i)=><li key={i}>{n.title} · {n.published_at} · {n.source}</li>)}</ul>:<p>Awaiting documented health, scratch or equipment reports.</p>}<p className="small muted">Medication and equipment reports are recorded by race in the history below.</p></section>
     <section className="card"><h2>Race history</h2>{horse.history?.length?<div className="stable-table"><table><thead><tr>{["Date","Track","Race","Surface","Condition","Distance","Class","Purse","Post","Finish","Jockey","Trainer","Odds","Medication","Equipment"].map(k=><th key={k}>{k}</th>)}</tr></thead><tbody>{horse.history.map(h=><tr key={h.race_id}><td>{h.race_date}</td><td>{horse.archive?h.track_id:<Link to={"/race/"+encodeURIComponent(h.race_id)}>{h.track_id}</Link>}</td><td>{h.race_number}</td><td>{h.surface||"—"}</td><td>{h.track_condition||"—"}</td><td>{h.distance_yards?h.distance_yards/220+"f":"—"}</td><td>{h.race_class||"—"}</td><td>{h.purse!=null?"$"+h.purse.toLocaleString():"—"}</td><td>{h.post_position??"—"}</td><td>{h.scratched?"Scratched":h.finish_position??"—"}</td><td>{h.jockey_name||"—"}</td><td>{h.trainer_name||"—"}</td><td>{h.live_odds??"—"}</td><td>{h.medication||"Unknown"}</td><td>{h.equipment||"Unknown"}</td></tr>)}</tbody></table></div>:<p>Awaiting recorded races.</p>}</section>
+    {horse.predictions?.length ? <PredictionHistory predictions={horse.predictions} /> : null}
     {horse.winnerRecords?.length?<section className="card"><h2>Winner archive observations</h2><p className="small muted">Winner records only. These observations do not establish total starts or win percentages.</p><ul>{horse.winnerRecords.map((w,i)=><li key={i}>{String(w.date)} · {String(w.track)} · Race {String(w.race_number)}</li>)}</ul></section>:null}
     <section className="card"><h2>Imported past performances</h2>{horse.pastPerformances?.length?<ul>{horse.pastPerformances.map((p,i)=><li key={i}>{String(p.date)} · {String(p.track)} · Finish {String(p.finish)} {p.comment ? " · "+String(p.comment):""}</li>)}</ul>:<p>No additional running lines recorded.</p>}</section>
     <section className="card"><h2>Workouts and training</h2>{horse.insights?.preparation.length?<ul>{horse.insights.preparation.map(v=><li key={v}>{v}</li>)}</ul>:null}{horse.workouts?.length?<ul>{horse.workouts.map((w,i)=><li key={i}>{[w.date,w.track,w.distance_yards?w.distance_yards+" yards":null,w.time?w.time+" sec":null,w.rank,w.bullet?"Bullet":null].filter(Boolean).map(String).join(" · ")}</li>)}</ul>:<p>Awaiting verified workouts.</p>}</section>

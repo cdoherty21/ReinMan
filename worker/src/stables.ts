@@ -177,6 +177,18 @@ async function archiveDirectory(db: D1Database, url: URL) {
   return {horses:records.slice(0,24).map(h=>({...h,archive:true,identity:{}})),after:records.length===25?records[23].horse_id:null};
 }
 
+async function lockedPredictions(db: D1Database, id: string) {
+  return rows(db, `SELECT r.race_id, r.race_date, r.track_id, r.race_number, p.model_version,
+    pr.rank, pr.win_prob, ru.scratched, (r.is_cancelled OR r.status='cancelled') AS is_cancelled,
+    (SELECT MIN(f.finish_position) FROM result_finishers f JOIN results official USING(race_id)
+     WHERE f.race_id=ru.race_id AND f.program_number=ru.program_number AND f.finish_position>0) AS finish_position
+    FROM runners ru JOIN races r USING(race_id) JOIN locks l USING(race_id)
+    JOIN predictions p ON p.prediction_id=l.prediction_id
+    JOIN prediction_runners pr ON pr.prediction_id=l.prediction_id AND pr.program_number=ru.program_number
+    WHERE ru.horse_id=? AND pr.horse_name=ru.horse_name COLLATE NOCASE
+    ORDER BY r.race_date DESC, r.post_time DESC, r.race_id DESC LIMIT 50`, [id]);
+}
+
 export async function stables(req: Request, db: D1Database, url: URL): Promise<Response> {
   const path = url.pathname;
   if (path === "/api/stables/counts" && req.method === "GET") {
@@ -293,8 +305,12 @@ export async function stables(req: Request, db: D1Database, url: URL): Promise<R
       return json({favorite:body.favorite});
     }
     if (!match[2] && req.method === "GET") {
-      const data = id.startsWith("archive:") ? await archiveProfile(db,id.slice(8)) : await profile(db,id);
-      return data ? json(data) : json({error:"Horse not found"},404);
+      if (id.startsWith("archive:")) {
+        const archive = await archiveProfile(db, id.slice(8));
+        return archive ? json(archive) : json({ error: "Horse not found" }, 404);
+      }
+      const [horse, predictions] = await Promise.all([profile(db, id), lockedPredictions(db, id)]);
+      return horse ? json({ ...horse, predictions }) : json({ error: "Horse not found" }, 404);
     }
   }
   return json({error:"Not found"},404);

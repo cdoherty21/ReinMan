@@ -86,3 +86,28 @@ describe("featured and comparison",()=>{
     expect(winners.horses[0]).not.toHaveProperty("image");
   });
 });
+
+describe("locked horse predictions", () => {
+  it("reports the locked snapshot and waits for an official finish", async () => {
+    const { sqlite, call } = database();
+    sqlite.exec(`
+      INSERT INTO races(race_id,track_id,race_date,race_number,post_time,source,status)
+      VALUES ('history','AQU','2099-11-10',1,'2099-11-10T18:00:00Z','fixture','official');
+      INSERT INTO runners(race_id,program_number,horse_id,horse_name) VALUES ('history','1','alpha','Alpha');
+      INSERT INTO predictions(prediction_id,race_id,model_version,created_at,reason,top1,most_likely,confidence,confidence_score,decision,take,inputs_hash)
+      VALUES (1,'history','locked-model','2099-11-10T17:00:00Z','fixture','1','1','Low',0,'pass','fixture','a'),
+             (2,'history','other-model','2099-11-10T17:30:00Z','fixture','1','1','Low',0,'pass','fixture','b');
+      INSERT INTO prediction_runners(prediction_id,program_number,horse_name,rank,win_prob,place_prob,show_prob,exp_finish,fair_odds)
+      VALUES (1,'1','Alpha',1,0.3,0.5,0.7,2,2.33), (2,'1','Alpha',2,0.2,0.4,0.6,3,4);
+      INSERT INTO locks(race_id,prediction_id) VALUES ('history',1);
+      INSERT INTO result_finishers(race_id,program_number,horse_name,finish_position) VALUES ('history','1','Alpha',1);
+    `);
+    const pending = await call("/api/stables/horse/alpha");
+    expect(pending.predictions).toEqual([expect.objectContaining({
+      model_version: "locked-model", rank: 1, win_prob: 0.3, finish_position: null,
+    })]);
+    sqlite.exec("INSERT INTO results(race_id,source) VALUES ('history','fixture')");
+    const settled = await call("/api/stables/horse/alpha");
+    expect(settled.predictions[0].finish_position).toBe(1);
+  });
+});

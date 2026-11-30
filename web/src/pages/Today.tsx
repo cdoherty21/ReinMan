@@ -14,7 +14,7 @@ export type RaceRow = {
   predicted_at: string | null; field_size: number; locked: number | null; winner: string | null;
   top1_finish: number | null; grade_status: string | null;
   wagers?: Bet[];
-  runners?: { program_number: string; horse_name: string; horse_id: string | null }[];
+  runners?: { program_number: string; horse_name: string; horse_id: string | null; scratched?: number }[];
   top1_name?: string; top2_name?: string; top3_name?: string; value_pick_name?: string; dark_horse_name?: string;
 };
 
@@ -114,7 +114,7 @@ function RankedNumber({ number, r }: { number: string | null; r: RaceRow }) {
   const name = horse?.horse_name || (number === r.top1 ? r.top1_name : number === r.top2 ? r.top2_name : number === r.top3 ? r.top3_name : number === r.value_pick ? r.value_pick_name : number === r.dark_horse ? r.dark_horse_name : undefined);
   const raceLink = "/race/" + encodeURIComponent(r.race_id);
   return <span className="ranked-number">
-    <button type="button" ref={trigger} className="horse-number-trigger" aria-label={`Horse ${number}${name ? ": " + name : ""}, details`} aria-expanded={open}
+    <button type="button" ref={trigger} className="horse-number-trigger" aria-label={`Horse ${number}${name ? ": " + name : ""}${horse?.scratched ? ", scratched" : ""}, details`} aria-expanded={open}
       onMouseEnter={show} onMouseLeave={closeSoon} onFocus={show}
       onBlur={e => { if (!panel.current?.contains(e.relatedTarget)) closeSoon(); }}
       onClick={e => { e.preventDefault(); e.stopPropagation(); show(); panel.current?.querySelector("a")?.focus(); }}
@@ -123,6 +123,7 @@ function RankedNumber({ number, r }: { number: string | null; r: RaceRow }) {
     </button>
     {open && createPortal(<span ref={panel} className="horse-number-popover" style={{ left: position.left, top: position.top }} onMouseEnter={cancelClose} onMouseLeave={closeSoon} onFocus={cancelClose} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) closeSoon(); }} onClick={e => e.stopPropagation()}>
       {horse?.horse_id ? <Link to={"/stables/" + encodeURIComponent(horse.horse_id)} className="horse-popover-name">{name || "View horse profile"} ↗</Link> : <strong>{name || "Horse " + number}</strong>}
+      {horse?.scratched ? <small>Scratched</small> : null}
       {!horse?.horse_id && <small className="muted">Profile unavailable</small>}
       <Link to={raceLink}>{trackLabel(r)} · Race {r.race_number} ›</Link>
       {r.post_time && <small className="muted">{postTime(r.post_time)}</small>}
@@ -150,8 +151,12 @@ export function Today() {
   const { data, error } = useApi<{ date: string; races: RaceRow[] }>(`/api/today?date=${date}`);
   const races = data?.races ?? [];
   const now = Date.now();
-  const upcoming = races.filter((r) => isUpcoming(r, now));
-  const done = races.filter((r) => !upcoming.includes(r));
+  const upcoming: RaceRow[] = [], done: RaceRow[] = [], pending: RaceRow[] = [];
+  for (const race of races) {
+    if (isUpcoming(race, now)) upcoming.push(race);
+    else if (race.is_cancelled || race.status === "cancelled" || race.status === "official" || race.winner) done.push(race);
+    else pending.push(race);
+  }
   const tracks = [...new Map(races.map((r) => [r.track_id, trackLabel(r)])).entries()];
   // Every play Rein Man made today: locked plays for races already run, plus plays still to come.
   const playSets = playsOf(races, now);
@@ -209,13 +214,13 @@ export function Today() {
             ))}
           </section>
 
-          {upcoming.length === 0 && (
+          {upcoming.length === 0 && pending.length === 0 && (
             <section className="card rest">
               <div className="rest-icon" aria-hidden="true">✓</div>
               <div className="rest-text">
                 <h2>The day's racing is complete</h2>
                 <p className="muted">
-                  Every race has been run.{allPlays.length === 0 && " Nothing cleared Rein Man's value threshold, and he's happy to wait."}
+                  All races are official or cancelled.{allPlays.length === 0 && " Nothing cleared Rein Man's value threshold, and he's happy to wait."}
                 </p>
               </div>
               <button className="btn ghost" onClick={() => setDate(shiftDate(date, 1))}>
@@ -268,6 +273,12 @@ export function Today() {
               <RaceTable rows={upcoming} />
             </section>
           )}
+          {pending.length > 0 && (
+            <section className="card">
+              <h2>Awaiting updates</h2>
+              <RaceTable rows={pending} completed />
+            </section>
+          )}
           {done.length > 0 && (
             <section className="card">
               <h2>Results</h2>
@@ -290,11 +301,15 @@ export function conditions(r: RaceRow) {
 }
 
 function Outcome({ r }: { r: RaceRow }) {
-  if (r.is_cancelled) return <span className="outcome void">Cancelled</span>;
+  if (r.is_cancelled || r.status === "cancelled") return <span className="outcome void">Cancelled</span>;
+  if (!r.post_time && r.status === "scheduled") return <span className="muted">Post time pending</span>;
+  const scratched = r.grade_status === "top1_scratched"
+    || r.runners?.some(horse => horse.program_number === r.top1 && horse.scratched);
+  if (!r.winner && scratched) return <span className="outcome void">Top pick scratched</span>;
   if (!r.winner) return <span className="muted">{r.locked ? "Locked · awaiting result" : r.top1 ? "Awaiting result" : "No pick made"}</span>;
   const f = r.top1_finish;
-  const kind = f === 1 ? "won" : f && f <= 3 ? "placed" : f ? "lost" : "void";
-  const label = f === 1 ? "Won" : f ? `Pick ${ordinal(f)}` : "No pick";
+  const kind = scratched ? "void" : f === 1 ? "won" : f && f <= 3 ? "placed" : f ? "lost" : "void";
+  const label = scratched ? "Top pick scratched" : f === 1 ? "Won" : f ? `Pick ${ordinal(f)}` : "No pick";
   return (
     <span>
       <span className={`outcome ${kind}`}>{label}</span> <span className="muted small">Winner {r.winner.split(",").map(n => <RankedNumber key={n} number={n.trim()} r={r} />)}</span>
