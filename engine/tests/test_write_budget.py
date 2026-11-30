@@ -259,3 +259,83 @@ def test_settle_resulted_races_repairs_stored_ones(db):
     assert cli.settle_resulted_races(db)["marked_official"] == ["AQU-20261123-1"]
     assert db.scalar("SELECT status FROM races") == "official"
     assert _writes(db, lambda: cli.settle_resulted_races(db)) == 0
+
+
+def test_supplemental_sources_are_idempotent_and_preserve_official_settlement(db, monkeypatch):
+    from reinman.sources.racing_apis import HorseRacingAPI, SportStatsAPI, collect_source
+
+    day = "2026-11-24"
+    start = "2026-11-25T01:30:00Z"
+    card = _card(start, d=day)
+    ingest.store_card(db, card, "formfav")
+    monkeypatch.setenv("SPORTSTATS_API_KEY", "test")
+    sport = SportStatsAPI()
+    race = {"id": 9999, "start_utc": start, "meeting": {"name": "Aqueduct"},
+            "surface": "Turf", "distance": "6f", "runners": card["races"][0]["runners"]}
+    monkeypatch.setattr(sport, "get", lambda *a, **p: {"data": [race] if p["date"] != day else []})
+    assert collect_source(db, sport, day)["matched"] == 1
+    assert _writes(db, lambda: collect_source(db, sport, day)) == 0
+    assert db.scalar("SELECT COUNT(*) FROM races") == 1
+    assert db.scalar("SELECT surface FROM races") == "D"
+    race["id"] = 87654
+    assert collect_source(db, sport, day)["conflicts"] == 1
+
+    result = {"race_number": 1, "finishers": [
+        {"horse_name": "Horse 2", "program_number": "2", "finish_position": 1, "win_payoff": 14.60}],
+        "payoffs": [{"wager_type": "EXACTA", "base_amount": 2, "winning_numbers": "2-1",
+                     "payoff_amount": 39.80}]}
+    ingest.store_results(db, card["meet"], [result], "puntersedge")
+    monkeypatch.setenv("HORSERACINGAPI_KEY", "test")
+    source = HorseRacingAPI()
+    observed = [{"horse": "Horse 1", "position": 1}, {"horse": "Horse 2", "position": 2}]
+    monkeypatch.setattr(source, "get", lambda *a, **p: {"data": [{
+        "country": "USA", "date": day, "course": "Aqueduct", "races": [{
+            "race_id": "rc_external", "result_available": True, "finishing_order": observed,
+        }],
+    }]})
+    assert collect_source(db, source, day)["matched"] == 1
+    assert _writes(db, lambda: collect_source(db, source, day)) == 0
+    assert db.scalar("SELECT source FROM results") == "puntersedge"
+    assert db.scalar("SELECT win_payoff FROM result_finishers") == 14.60
+    assert db.scalar("SELECT payoff_amount FROM result_payoffs") == 39.80
+
+
+def test_supplemental_matching_skips_partial_and_ambiguous_sportstats_cards(db):
+    from reinman.reconcile import RaceMatcher
+
+    start = "2026-11-24T18:30:00Z"
+    card = _card(start)
+    race = card["races"][0]
+    ingest.store_card(db, card, "puntersedge")
+    matcher = RaceMatcher(db, "2026-11-24")
+    assert matcher.match("Aqueduct", race["runners"][:2], post_time=start, complete=True) is None
+    evening = {**race, "day_evening": "E"}
+    ingest.store_card(db, {**card, "races": [evening]}, "formfav")
+    matcher = RaceMatcher(db, "2026-11-24")
+    assert matcher.match("Aqueduct", race["runners"], post_time=start, complete=True) is None
+
+
+def test_api_horse_racing_fetches_detail_for_unsettled_card(db, monkeypatch):
+    from reinman.sources.racing_apis import APIHorseRacing, collect_source
+
+    card = _card("2026-11-24T18:30:00Z")
+    ingest.store_card(db, card, "puntersedge")
+    monkeypatch.setenv("APIHORSERACING_KEY", "test")
+    source = APIHorseRacing()
+    requested = []
+
+    def get(path, **params):
+        requested.append(path)
+        if path.startswith("results/"):
+            return {"data": [{"country": "USA", "date": "2026-11-24", "course": "Aqueduct", "races": [
+                {"race_id": "rc_valid", "result_available": True, "name": "Race 1 - Maiden"},
+                {"race_id": "rc_skip", "result_available": True, "name": "Race 9 - Maiden"},
+            ]}]}
+        return {"data": {"race_id": "rc_valid", "date": "2026-11-24",
+                         "result": [{"horse": "Horse 1", "position": 1}, {"horse": "Horse 2", "position": 2}]}}
+
+    monkeypatch.setattr(source, "get", get)
+    assert collect_source(db, source, "2026-11-24")["matched"] == 1
+    assert requested == ["results/2026-11-24", "races/rc_valid/result"]
+    assert db.scalar("SELECT COUNT(*) FROM results") == 0
+    assert db.scalar("SELECT status FROM races") == "scheduled"

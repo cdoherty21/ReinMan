@@ -1,4 +1,5 @@
 // Rein Man Worker: private API + static app + scheduled locking.
+import { integrations } from "./integrations";
 import { stables } from "./stables";
 import { etHour, monitorPlan } from "./schedule";
 import { COOKIE, checkPassword, hashPassword, makeSession, randomToken, readCookie, sameEmail, sessionCookie, sha256, verifySession } from "./auth";
@@ -19,6 +20,8 @@ export interface Env {
   AUTH_DISABLED?: string;
   SESSION_SECRET?: string;
   GITHUB_TOKEN?: string;
+  /** Optional repository-scoped Secrets permission for integration key rotation. */
+  GITHUB_INTEGRATION_SECRETS_TOKEN?: string;
   GITHUB_REPO?: string;
   GITHUB_WORKFLOW?: string;
   GITHUB_REF?: string;
@@ -309,6 +312,13 @@ const routes: [string, RegExp, Handler][] = [
       const runners = await all(env.DB, "SELECT * FROM runners WHERE race_id = ? ORDER BY post_position, program_number", id);
       const results = await all(env.DB, "SELECT * FROM result_finishers WHERE race_id = ? ORDER BY finish_position", id);
       const payoffs = await all(env.DB, "SELECT * FROM result_payoffs WHERE race_id = ?", id);
+      const supplemental = results.length || payoffs.length || await first(env.DB, "SELECT 1 FROM results WHERE race_id = ?", id)
+        ? null
+        : await first<{ source: string; data: string }>(env.DB,
+            `SELECT source, data FROM race_source_observations WHERE race_id = ? AND kind = 'result'
+             ORDER BY CASE source WHEN 'horseracingapi' THEN 0 ELSE 1 END LIMIT 1`, id);
+      const sportStats = await first<{ data: string }>(env.DB,
+        "SELECT data FROM race_source_observations WHERE race_id = ? AND source = 'sportstatsapi' AND kind = 'card'", id);
       const changes = await all(env.DB, "SELECT * FROM race_changes WHERE race_id = ? ORDER BY seen_at", id);
       const grade = await first(env.DB, "SELECT * FROM grades WHERE race_id = ?", id);
       const docNotes = (
@@ -329,7 +339,10 @@ const routes: [string, RegExp, Handler][] = [
         (prediction as Record<string, unknown>).pace = parseJSON((prediction as Record<string, unknown>).pace);
         (prediction as Record<string, unknown>).data_notes = parseJSON((prediction as Record<string, unknown>).data_notes);
       }
-      return json({ race, lock, snapshots, prediction, picks, wagers, runners, results, payoffs, changes, grade, docNotes });
+      return json({ race, lock, snapshots, prediction, picks, wagers, runners, results, payoffs, changes, grade, docNotes,
+        supplemental: supplemental && { source: supplemental.source, ...JSON.parse(supplemental.data) },
+        sportStats: sportStats && JSON.parse(sportStats.data),
+      });
     },
   ],
   [
@@ -850,6 +863,10 @@ export default {
         if (!authed) return withSecurity(json({ error: "unauthorized" }, 401));
         if (req.method === "POST" && req.headers.get("Content-Type")?.includes("application/json") !== true)
           return withSecurity(json({ error: "expected JSON" }, 415));
+        if (url.pathname === "/api/integrations" || url.pathname.startsWith("/api/integrations/")) {
+          if (env.AUTH_DISABLED === "true") return withSecurity(json({ error: "Private sign-in required" }, 403));
+          return withSecurity(await integrations(req, url, env.DB, env.GITHUB_INTEGRATION_SECRETS_TOKEN, json));
+        }
         if (url.pathname === "/api/stables" || url.pathname.startsWith("/api/stables/")) {
           if (env.AUTH_DISABLED === "true" && (req.method !== "GET" || url.pathname.includes("/notifications") || url.searchParams.get("favorites") === "1")) return withSecurity(json({error:"Private sign-in required"},403));
           return withSecurity(await stables(req, env.DB, url));
