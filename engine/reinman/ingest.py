@@ -203,6 +203,29 @@ def store_card(db: Database, card: dict, source: str | None = None, fresh: dict 
     return changed
 
 
+def unambiguous_programs(runners: list[dict]) -> dict[str, str]:
+    """Index unambiguous race-local horse names while retaining country suffixes."""
+    programs = {}
+    ambiguous = set()
+    for runner in runners:
+        name = result_name_key(runner["horse_name"])
+        program = runner["program_number"]
+        if not name or not program:
+            continue
+        if name in programs and programs[name] != program:
+            ambiguous.add(name)
+        programs[name] = program
+    return {name: program for name, program in programs.items() if name not in ambiguous}
+
+
+def result_name_key(name: str) -> str:
+    name = name.strip()
+    base, mark, suffix = name.rpartition("(")
+    if mark and suffix.endswith(")"):
+        return f"{norm_name(base)} ({norm_name(suffix[:-1])})"
+    return norm_name(name)
+
+
 def store_results(db: Database, meet: dict, results: list[dict], source: str) -> list[str]:
     """Store official results; returns race_ids that became official."""
     done = []
@@ -213,10 +236,10 @@ def store_results(db: Database, meet: dict, results: list[dict], source: str) ->
         if not res.get("finishers"):
             continue
         runners = db.query("SELECT program_number, horse_name FROM runners WHERE race_id=?", [rid])
-        by_name = {norm_name(r["horse_name"]): r["program_number"] for r in runners}
+        by_name = unambiguous_programs(runners)
         fin_rows = []
         for f in res["finishers"]:
-            prog = f.get("program_number") or by_name.get(norm_name(f["horse_name"]))
+            prog = f.get("program_number") or by_name.get(result_name_key(f["horse_name"]))
             fin_rows.append({"race_id": rid, "program_number": prog, "horse_name": f["horse_name"],
                              "finish_position": f["finish_position"], "win_payoff": f.get("win_payoff"),
                              "place_payoff": f.get("place_payoff"), "show_payoff": f.get("show_payoff"),
@@ -227,7 +250,7 @@ def store_results(db: Database, meet: dict, results: list[dict], source: str) ->
         db.insert_many("result_payoffs", [dict(race_id=rid, **p) for p in res.get("payoffs") or []])
         db.insert_many("result_scratches", [{"race_id": rid, "horse_name": s} for s in res.get("scratches") or []])
         for s in res.get("scratches") or []:
-            prog = by_name.get(norm_name(s))
+            prog = by_name.get(result_name_key(s))
             if prog:
                 db.execute("UPDATE runners SET scratched=1 WHERE race_id=? AND program_number=?", [rid, prog])
         db.insert("results", {"race_id": rid, "winning_time": res.get("winning_time"),

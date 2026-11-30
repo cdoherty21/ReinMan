@@ -24,7 +24,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from .db import Database
-from .util import norm_name
+from .ingest import result_name_key, unambiguous_programs
 
 GRACE_DAYS = 2
 
@@ -70,13 +70,18 @@ class RaceResult:
         self.fin = db.query("SELECT * FROM result_finishers WHERE race_id=?", [race_id])
         self.payoffs = db.query("SELECT * FROM result_payoffs WHERE race_id=?", [race_id])
         runners = db.query("SELECT program_number, horse_name, scratched FROM runners WHERE race_id=?", [race_id])
-        sc_names = {norm_name(r["horse_name"]) for r in db.query(
+        programs = unambiguous_programs(runners)
+        for finisher in self.fin:
+            if not finisher["program_number"]:
+                finisher["program_number"] = programs.get(result_name_key(finisher["horse_name"]))
+        self.official = self.official and all(f["program_number"] for f in self.fin)
+        sc_programs = {programs.get(result_name_key(r["horse_name"])) for r in db.query(
             "SELECT horse_name FROM result_scratches WHERE race_id=?", [race_id])}
         self.scratched = {entry(r["program_number"]) for r in runners
-                          if r["scratched"] or norm_name(r["horse_name"]) in sc_names}
+                          if r["scratched"] or r["program_number"] in sc_programs}
         # an entry is only "scratched" if every horse in it was scratched
         live_entries = {entry(r["program_number"]) for r in runners
-                        if not (r["scratched"] or norm_name(r["horse_name"]) in sc_names)}
+                        if not (r["scratched"] or r["program_number"] in sc_programs)}
         self.scratched -= live_entries
         self.pos: dict[str, int] = {}
         for f in self.fin:

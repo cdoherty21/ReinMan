@@ -22,7 +22,7 @@ import numpy as np
 
 from .db import Database
 from . import figures as rm_figures, historical, horse_profiles, medication
-from .ingest import canonical_people
+from .ingest import canonical_people, result_name_key, unambiguous_programs
 from .util import days_between, norm_name
 from .sources.tracks import track_info
 from .sources import formfav
@@ -630,11 +630,25 @@ def load_races(db: Database, start: str | None = None, end: str | None = None,
                       "WHERE ra.race_date BETWEEN ? AND ? ORDER BY ru.race_id, ru.post_position, ru.program_number", rng):
         if r["race_id"] in races:
             runners[r["race_id"]].append(r)
+    program_lookup = {}
+    unresolved_winners = set()
     for r in db.query("SELECT rf.* FROM result_finishers rf JOIN races ra ON ra.race_id=rf.race_id "
                       "WHERE ra.race_date BETWEEN ? AND ?", rng):
-        if r["program_number"]:
-            prev = fin[r["race_id"]].get(r["program_number"])
-            fin[r["race_id"]][r["program_number"]] = min(prev, r["finish_position"]) if prev else r["finish_position"]
+        rid = r["race_id"]
+        if rid not in races:
+            continue
+        program = r["program_number"]
+        if not program:
+            if rid not in program_lookup:
+                program_lookup[rid] = unambiguous_programs(runners[rid])
+            program = program_lookup[rid].get(result_name_key(r["horse_name"]))
+        if program:
+            prev = fin[rid].get(program)
+            fin[rid][program] = min(prev, r["finish_position"]) if prev else r["finish_position"]
+        elif r["finish_position"] == 1:
+            unresolved_winners.add(rid)
+    for rid in unresolved_winners:
+        fin.pop(rid, None)
     for r in db.query("SELECT rp.* FROM result_payoffs rp JOIN races ra ON ra.race_id=rp.race_id "
                       "WHERE ra.race_date BETWEEN ? AND ?", rng):
         pay[r["race_id"]].append(r)

@@ -226,3 +226,40 @@ def test_missing_winning_payoff_counts_toward_accuracy_but_not_roi():
     assert stats["flat_win_unpriced"] == 1
     assert stats["flat_win_wagered"] == 2
     assert stats["flat_win_net"] == -2
+
+
+def test_result_without_program_can_match_a_later_race_card(db):
+    from reinman.features import load_races
+
+    rid = "AQU-20261124-1"
+    meet = {"track_id": "AQU", "race_date": "2026-11-24"}
+    finishers = [{"horse_name": "HORSE 1-1", "finish_position": 1, "win_payoff": 5.0}]
+    ingest.store_results(db, meet, [_result(finishers)], "fixture")
+    assert db.scalar("SELECT program_number FROM result_finishers") is None
+
+    ingest.store_card(db, _card(_future(-5)), "fixture")
+    result = grading.RaceResult(db, rid)
+    assert result.official and result.winners == {"1"}
+    assert result.payoff_field("1", "win_payoff") == 5.0
+    assert load_races(db, official_only=True)[2][rid] == {"1": 1}
+    assert db.scalar("SELECT program_number FROM result_finishers") is None
+
+
+def test_ambiguous_or_cross_country_result_names_do_not_match(db):
+    from reinman.features import load_races
+
+    rid = "AQU-20261124-1"
+    card = _card(_future(-5))
+    for runner, name in zip(card["races"][0]["runners"], ["Same (IRE)", "Same (IRE)", "Same (GB)"]):
+        runner["horse_name"] = name
+    ingest.store_card(db, card, "fixture")
+    finishers = [
+        {"horse_name": "Same (IRE)", "finish_position": 1},
+        {"horse_name": "Same (FR)", "finish_position": 1},
+        {"horse_name": "Same (GB)", "finish_position": 1},
+    ]
+    ingest.store_results(db, card["meet"], [_result(finishers)], "fixture")
+
+    assert grading.RaceResult(db, rid).official is False
+    assert rid not in load_races(db, official_only=True)[2]
+    assert db.scalar("SELECT COUNT(*) FROM result_finishers WHERE program_number IS NOT NULL") == 1
