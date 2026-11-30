@@ -37,9 +37,11 @@ function TopPickProfit({ row }: { row: Row }) {
   return <span className={profitClass(net)}>{profit(net)}</span>;
 }
 
-function WagerBreakdown({ row, onClose }: { row: Row; onClose: () => void }) {
+function WagerBreakdown({ row, onClose, dimension = "", value = "", scope = "" }: { row: Row; onClose: () => void; dimension?: string; value?: string; scope?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const { data, error } = useApi<{ wagers: Wager[] }>(`/api/race/${encodeURIComponent(row.race_id)}`);
+  const { data: raw, error } = useApi<{ wagers: Wager[]; picks?: {program_number:string;odds_used:number|null}[] }>(`/api/race/${encodeURIComponent(row.race_id)}`);
+  const band = (o: number | null | undefined) => o == null ? "no odds" : o <= 1 ? "odds-on" : o <= 2.5 ? "1-1 to 5-2" : o <= 5 ? "5-2 to 5-1" : o <= 10 ? "5-1 to 10-1" : o <= 20 ? "10-1 to 20-1" : "20-1+";
+  const data = raw && { wagers: raw.wagers.filter(w => scope !== "wagers" || !dimension || (w.grade_status != null && (dimension === "wager_type" ? w.wager_type === value : dimension === "odds_range" ? (w.wager_type === "WIN" ? band(raw.picks?.find(p=>p.program_number===w.selection)?.odds_used) : "n/a (exotic)") === value : true))) };
   useEffect(() => { dialog.current?.showModal(); }, []);
   return (
     <dialog ref={dialog} className="wager-dialog card" onClose={onClose} aria-labelledby="wager-breakdown-title">
@@ -84,14 +86,15 @@ function WagerBreakdown({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-export function History({ embedded = false, initialTrack = "" }: { embedded?: boolean; initialTrack?: string }) {
-  const [from, setFrom] = useState(initialTrack ? "" : shiftDate(todayET(), -30));
+export function History({ embedded = false, initialTrack = "", dimension = "", value = "", scope = "" }: { embedded?: boolean; initialTrack?: string; dimension?: string; value?: string; scope?: string }) {
+  const [from, setFrom] = useState(initialTrack || dimension ? "" : shiftDate(todayET(), -30));
   const [to, setTo] = useState(todayET());
   const [track, setTrack] = useState(initialTrack);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Row | null>(null);
   const q = new URLSearchParams({ from, to, page: String(page) });
   if (track) q.set("track", track.trim());
+  if (dimension) { q.set("dimension", dimension); q.set("value", value); q.set("scope", scope); }
   const { data, error } = useApi<{ rows: Row[] }>(`/api/history?${q}`);
   return (
     <>
@@ -101,6 +104,7 @@ export function History({ embedded = false, initialTrack = "" }: { embedded?: bo
           <p className="muted">Review every locked pick and result. Top Pick P/L uses a flat $2 win bet. Recommended Bets P/L uses the suggested wagers.</p>
         </div>
       </div>
+      {dimension && <p className="notice">Filtered by <b>{dimension.replace(/_/g, " ")}: {dimension === "wager_type" ? wagerLabel(value) : value}</b> · {scope === "wagers" ? "Matching settled wagers only" : "Recorded graded selections"} · <Link to="/performance?view=history">Clear breakdown filter</Link></p>}
       <section className="filters">
         <label>From <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} /></label>
         <label>To <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} /></label>
@@ -143,7 +147,7 @@ export function History({ embedded = false, initialTrack = "" }: { embedded?: bo
           </div>
         </section>
       )}
-      {selected && <WagerBreakdown key={selected.race_id} row={selected} onClose={() => setSelected(null)} />}
+      {selected && <WagerBreakdown key={selected.race_id} row={selected} dimension={dimension} value={value} scope={scope} onClose={() => setSelected(null)} />}
     </>
   );
 }
