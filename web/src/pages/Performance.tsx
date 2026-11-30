@@ -32,13 +32,13 @@ const DIMS: [string, string][] = [
   ["model_version", "Model version"], ["day", "Day"], ["month", "Month"], ["year", "Year"],
 ];
 
-export function Performance({ history = false }: { history?: boolean }) {
+export function Performance({ history = false, historyTrack = "" }: { history?: boolean; historyTrack?: string }) {
   return <>
     <nav className="performance-tabs seg" aria-label="Performance views">
       <Link to="/performance" className={!history ? "on" : ""}>Overview</Link>
       <Link to="/performance?view=history" className={history ? "on" : ""}>Race history</Link>
     </nav>
-    {history ? <History embedded /> : <PerformanceOverview />}
+    {history ? <History key={historyTrack} embedded initialTrack={historyTrack} /> : <PerformanceOverview />}
   </>;
 }
 
@@ -136,7 +136,8 @@ function PerformanceOverview() {
                 {DIMS.filter(([k]) => (view === "wagers" ? s.wager_breakdowns[k] : s.pick_breakdowns[k])).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
-            <Breakdown s={s} dim={dim} view={view} />
+            {dim === "track" && <p className="small muted">Select a racetrack to view its complete race history.</p>}
+            <Breakdown s={s} dim={dim} view={view} tracks={data?.tracks ?? []} />
           </section>
 
           {!track && s.actual_wagers && <ActualWagers summary={s.actual_wagers} />}
@@ -148,15 +149,16 @@ function PerformanceOverview() {
   );
 }
 
-function Breakdown({ s, dim, view }: { s: Stats; dim: string; view: "wagers" | "picks" }) {
+function Breakdown({ s, dim, view, tracks }: { s: Stats; dim: string; view: "wagers" | "picks"; tracks: { track_id: string; name: string | null }[] }) {
+  const label = (k: string) => dim === "track" ? <Link to={`/performance?view=history&track=${encodeURIComponent(k)}`} className="track-history-link">{tracks.find(t => t.track_id === k)?.name || k} ›</Link> : dim === "wager_type" ? wagerLabel(k) : k;
   if (view === "wagers") {
     const rows = Object.entries(s.wager_breakdowns[dim] ?? {});
     if (!rows.length) return <p className="muted">No graded wagers.</p>;
     return (
       <div className="table-wrap"><table className="data">
-        <thead><tr><th></th><th className="num">Wagers</th><th className="num">Hit</th><th className="num">Wagered</th><th className="num">Returned</th><th className="num">Net</th><th className="num">ROI</th><th className="num hide-sm">Max DD</th></tr></thead>
+        <thead><tr><th>{DIMS.find(([key]) => key === dim)?.[1] || "Category"}</th><th className="num">Wagers</th><th className="num">Hit</th><th className="num">Wagered</th><th className="num">Returned</th><th className="num">Net</th><th className="num">ROI</th><th className="num hide-sm">Max DD</th></tr></thead>
         <tbody>{rows.map(([k, v]) => (
-          <tr key={k}><td>{dim === "wager_type" ? wagerLabel(k) : k}</td><td className="num">{v.wagers}</td><td className="num">{pct(v.hit_pct)}</td><td className="num">{money(v.wagered)}</td><td className="num">{money(v.returned)}</td>
+          <tr key={k}><td>{label(k)}</td><td className="num">{v.wagers}</td><td className="num">{pct(v.hit_pct)}</td><td className="num">{money(v.wagered)}</td><td className="num">{money(v.returned)}</td>
             <td className={`num ${v.net >= 0 ? "pos" : "neg"}`}>{money(v.net)}</td><td className="num">{signedPct(v.roi)}</td><td className="num hide-sm">{money(v.max_drawdown)}</td></tr>
         ))}</tbody>
       </table></div>
@@ -166,9 +168,9 @@ function Breakdown({ s, dim, view }: { s: Stats; dim: string; view: "wagers" | "
   if (!rows.length) return <p className="muted">No graded picks.</p>;
   return (
     <div className="table-wrap"><table className="data">
-      <thead><tr><th></th><th className="num">Races</th><th className="num">Win</th><th className="num">Place</th><th className="num">Show</th><th className="num">$2 flat ROI</th><th className="num hide-sm">Log-loss</th></tr></thead>
+      <thead><tr><th>{DIMS.find(([key]) => key === dim)?.[1] || "Category"}</th><th className="num">Races</th><th className="num">Win</th><th className="num">Place</th><th className="num">Show</th><th className="num">$2 flat ROI</th><th className="num hide-sm">Log-loss</th></tr></thead>
       <tbody>{rows.map(([k, v]) => (
-        <tr key={k}><td>{k}</td><td className="num">{v.graded}</td><td className="num">{pct(v.win_pct)}</td><td className="num">{pct(v.place_pct)}</td><td className="num">{pct(v.show_pct)}</td>
+        <tr key={k}><td>{label(k)}</td><td className="num">{v.graded}</td><td className="num">{pct(v.win_pct)}</td><td className="num">{pct(v.place_pct)}</td><td className="num">{pct(v.show_pct)}</td>
           <td className="num">{signedPct(v.flat_win_roi)}</td><td className="num hide-sm">{v.log_loss?.toFixed(3) ?? "—"}</td></tr>
       ))}</tbody>
     </table></div>
