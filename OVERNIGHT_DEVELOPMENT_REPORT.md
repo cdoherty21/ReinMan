@@ -81,3 +81,18 @@ Supplemental feeds get one bounded retry on a transient server or connection
 failure, within the existing request budget. A rate limit or access rejection
 stops further requests to that provider for the current run. APIHorseRacing
 continues through the card when a listed race detail has been withdrawn.
+
+### Stables prediction history
+
+Individual horse profiles show up to 50 recent locked predictions, including
+the model version, rank, win probability, and official finish when available.
+The profile compares observed wins with the sum of the locked probabilities
+for that recorded sample. Scratches, cancellations, and missing finishes are
+excluded from the comparison. The history query runs only on the horse profile.
+
+### Today race status
+
+Today separates unresolved races from results and reports missing post times.
+A scratched top pick remains identifiable alongside the official winner, and
+the horse details still link to The Stables. The API groups runner data once
+per race to avoid repeated scans across the day’s entire field list.

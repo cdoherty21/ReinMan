@@ -242,13 +242,18 @@ const routes: [string, RegExp, Handler][] = [
          WHERE r.race_date = ? AND r.status != 'not_a_race' ORDER BY r.post_time, r.track_id`,
         date,
       );
-      const names = await all<{ race_id: string; program_number: string; horse_name: string; horse_id: string | null }>(
+      const names = await all<{ race_id: string; program_number: string; horse_name: string; horse_id: string | null; scratched: number }>(
         env.DB,
-        `SELECT ru.race_id, ru.program_number, ru.horse_name, ru.horse_id FROM runners ru JOIN races r ON r.race_id = ru.race_id
+        `SELECT ru.race_id, ru.program_number, ru.horse_name, ru.horse_id, ru.scratched FROM runners ru JOIN races r ON r.race_id = ru.race_id
          WHERE r.race_date = ? AND r.status != 'not_a_race'`,
         date,
       );
-      const nm = new Map(names.map((n) => [`${n.race_id}|${n.program_number}`, n]));
+      const runnersByRace = new Map<string, Map<string, Omit<(typeof names)[number], "race_id">>>();
+      for (const { race_id, ...runner } of names) {
+        let field = runnersByRace.get(race_id);
+        if (!field) runnersByRace.set(race_id, field = new Map());
+        field.set(runner.program_number, runner);
+      }
       // The bets behind each race's shown (locked, else latest) prediction, with results.
       const bets = await all<{ prediction_id: number; wager_type: string; selection: string; cost: number;
                               status: string | null; payout: number | null }>(
@@ -262,10 +267,11 @@ const routes: [string, RegExp, Handler][] = [
       const byPred = new Map<number, unknown[]>();
       for (const b of bets) byPred.set(b.prediction_id, [...(byPred.get(b.prediction_id) ?? []), b]);
       for (const r of races as Record<string, unknown>[]) {
+        const field = runnersByRace.get(String(r.race_id));
         for (const k of ["top1", "top2", "top3", "value_pick", "dark_horse"]) {
-          if (r[k]) r[`${k}_name`] = nm.get(`${r.race_id}|${r[k]}`)?.horse_name ?? null;
+          if (r[k]) r[`${k}_name`] = field?.get(String(r[k]))?.horse_name ?? null;
         }
-        r.runners = names.filter(n => n.race_id === r.race_id).map(({ program_number, horse_name, horse_id }) => ({ program_number, horse_name, horse_id }));
+        r.runners = field ? [...field.values()] : [];
         r.wagers = byPred.get(r.prediction_id as number) ?? [];
       }
       return json({ date, races });
