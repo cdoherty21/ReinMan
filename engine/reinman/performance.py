@@ -135,30 +135,46 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
     """Model vs morning-line favorite, public (tote) favorite and market probabilities."""
     model_w = ml_w = ml_n = pub_w = pub_n = 0
     ll_model, ll_market, ll_uniform = [], [], []
-    for r in lock_rows:
-        if r["status"] != "graded":
-            continue
+    graded = [r for r in lock_rows if r["status"] == "graded"]
+    runners_by_race = defaultdict(list)
+    runners_by_prediction = defaultdict(list)
+    for start in range(0, len(graded), 90):
+        batch = graded[start:start + 90]
+        marks = ",".join("?" for _ in batch)
+        for runner in db.query(
+            f"SELECT race_id, program_number, ml_odds FROM runners WHERE scratched=0 AND race_id IN ({marks}) "
+            "ORDER BY race_id, program_number",
+            [r["race_id"] for r in batch],
+        ):
+            runners_by_race[runner["race_id"]].append(runner)
+        for runner in db.query(
+            f"SELECT prediction_id, program_number, odds_used, odds_source, market_prob FROM prediction_runners "
+            f"WHERE prediction_id IN ({marks}) ORDER BY prediction_id, program_number",
+            [r["prediction_id"] for r in batch],
+        ):
+            runners_by_prediction[runner["prediction_id"]].append(runner)
+
+    for r in graded:
         winners = set(json.loads(r["details"] or "{}").get("winners", []))
         model_w += int(r["top1_finish"] == 1)
-        runners = db.query("SELECT program_number, ml_odds FROM runners WHERE race_id=? AND scratched=0", [r["race_id"]])
+        runners = runners_by_race[r["race_id"]]
         mls = [x for x in runners if x["ml_odds"] is not None]
         if runners and len(mls) == len(runners):
             ml_n += 1
             fav = min(mls, key=lambda x: x["ml_odds"])
             ml_w += int(entry(fav["program_number"]) in winners)
-        pr = db.query("SELECT program_number, odds_used, odds_source, market_prob, win_prob FROM prediction_runners "
-                      "WHERE prediction_id=?", [r["prediction_id"]])
+        pr = runners_by_prediction[r["prediction_id"]]
         live = [x for x in pr if x["odds_source"] == "live" and x["odds_used"] is not None]
         if live and len(live) == len(pr):
             pf = min(live, key=lambda x: x["odds_used"])
             pub_w += int(entry(pf["program_number"]) in winners)
             pub_n += 1
-        if all(x["market_prob"] is not None for x in pr) and r["log_loss"] is not None:
+        if pr and all(x["market_prob"] is not None for x in pr) and r["log_loss"] is not None:
             pm = sum(x["market_prob"] for x in pr if entry(x["program_number"]) in winners)
             ll_market.append(-math.log(max(pm, 1e-9)))
             ll_model.append(r["log_loss"])
             ll_uniform.append(math.log(len(pr)))
-    n = sum(1 for r in lock_rows if r["status"] == "graded")
+    n = len(graded)
     return {
         "races": n,
         "model_top_pick_win_pct": model_w / n if n else None,

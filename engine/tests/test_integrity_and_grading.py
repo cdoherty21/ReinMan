@@ -263,3 +263,27 @@ def test_ambiguous_or_cross_country_result_names_do_not_match(db):
     assert grading.RaceResult(db, rid).official is False
     assert rid not in load_races(db, official_only=True)[2]
     assert db.scalar("SELECT COUNT(*) FROM result_finishers WHERE program_number IS NOT NULL") == 1
+
+
+def test_market_benchmarks_batch_database_reads():
+    rows = [{"race_id": f"race-{i}", "prediction_id": i, "status": "graded",
+             "details": '{"winners":["1"]}', "top1_finish": 1, "log_loss": 0.2}
+            for i in range(181)]
+
+    class BenchmarkDatabase:
+        calls = 0
+
+        def query(self, sql, params):
+            self.calls += 1
+            assert len(params) <= 90
+            if "FROM runners" in sql:
+                return [{"race_id": rid, "program_number": "1", "ml_odds": 2.0} for rid in params]
+            return [{"prediction_id": pid, "program_number": "1", "odds_used": 2.0,
+                     "odds_source": "live", "market_prob": 1.0} for pid in params]
+
+    db = BenchmarkDatabase()
+    result = performance.benchmarks(db, rows)
+    assert db.calls == 6
+    assert result["paired_races_with_market"] == 181
+    assert result["ml_favorite_win_pct"] == 1
+    assert result["public_favorite_win_pct"] == 1
