@@ -49,3 +49,17 @@ Model promotion now reserves fresh race dates for each decision. The learning
 audit reports the number of eligible test races and the minimum required while the
 champion waits for more evidence. The cutoff includes rejected candidates and
 canonical test windows from older releases.
+
+### Results that arrive before entries
+
+Grading and historical feature loading can recover missing program numbers from
+unambiguous race-local horse names after a card arrives. Ambiguous names and
+different country suffixes remain unresolved. The original result rows are
+preserved, and pending grades wait when a finisher cannot be resolved.
+
+### Performance refresh query volume
+
+Market benchmarks now fetch the runner and prediction fields in batches of up
+to 90 keys per D1 query. In the 181-race regression fixture this reduced the
+benchmark reads from 362 calls to six while preserving the expected benchmark
+results. This measures query calls rather than production latency.
