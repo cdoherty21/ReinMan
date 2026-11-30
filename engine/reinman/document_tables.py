@@ -61,12 +61,22 @@ def table_cards(tables: list[list], hints: dict) -> list[dict]:
 
     cards = []
     for (track, day, number), entries in grouped.items():
+        by_program = defaultdict(list)
         unique = {}
         conflicting = False
         for program, name, values in entries:
-            if program in unique and unique[program][0] != name:
+            by_program[program].append((name, values))
+        for program, rows in by_program.items():
+            if len({" ".join(name.split()).casefold() for name, _ in rows}) > 1:
                 conflicting = True
-            unique[program] = (name, values)
+                break
+            fields = defaultdict(set)
+            for _, values in rows:
+                for key, value in values.items():
+                    if value:
+                        fields[key].add(value)
+            merged = {key: next(iter(values)) for key, values in fields.items() if len(values) == 1}
+            unique[program] = (rows[0][0], merged)
         if conflicting or len(unique) < 2:
             continue
         info = track_info(track)
@@ -76,7 +86,7 @@ def table_cards(tables: list[list], hints: dict) -> list[dict]:
             ("distance", "distance_yards", parse_distance_yards), ("surface", "surface", surface_code),
             ("type", "race_class", str), ("condition", "track_condition", str), ("purse", "purse", to_int),
         ):
-            values = {row[key] for _, row in unique.values() if row.get(key)}
+            values = {row[key] for _, _, row in entries if row.get(key)}
             if len(values) == 1:
                 try:
                     raw = values.pop()

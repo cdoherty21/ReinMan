@@ -204,3 +204,20 @@ def test_ready_count_and_job_guards(db, monkeypatch, tmp_path):
     assert "skipped" in cli.guarded(db, "daily_cycle", 12, False, lambda: calls.append(2))
     assert cli.guarded(db, "daily_cycle", 12, True, lambda: calls.append(3) or {"ran": True}) == {"ran": True}
     assert calls == [1, 3]
+
+
+def test_overlapping_entry_rows_preserve_nonconflicting_fields():
+    from reinman.document_tables import table_cards
+
+    tables = [[
+        ["Track", "Date", "Race", "Program", "Horse", "Jockey", "Trainer", "Weight", "Post Time"],
+        ["AQU", "2026-11-24", "1", "1", "First Horse", "Jane Doe", "", "120", "1:00 PM"],
+        ["AQU", "2026-11-24", "1", "1", "FIRST HORSE", "", "Joe Doe", "122", "2:00 PM"],
+        ["AQU", "2026-11-24", "1", "2", "Second Horse", "", "", "", ""],
+    ]]
+    race = table_cards(tables, {})[0]["races"][0]
+    runner = race["runners"][0]
+    assert runner["jockey_name"] == "Jane Doe"
+    assert runner["trainer_name"] == "Joe Doe"
+    assert runner["weight"] is None
+    assert race["post_time"] is None
