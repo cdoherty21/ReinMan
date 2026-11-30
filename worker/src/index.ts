@@ -77,16 +77,32 @@ function etDate(d = new Date()): string {
 }
 
 // ------------------------------------------------------------------ locking
+const COMPLETE_PREDICTION = `
+    EXISTS (SELECT 1 FROM prediction_runners top
+            WHERE top.prediction_id=p.prediction_id AND top.program_number=p.top1)
+    AND (p.top2 IS NULL OR EXISTS (SELECT 1 FROM prediction_runners second
+        WHERE second.prediction_id=p.prediction_id AND second.program_number=p.top2))
+    AND (p.top3 IS NULL OR EXISTS (SELECT 1 FROM prediction_runners third
+        WHERE third.prediction_id=p.prediction_id AND third.program_number=p.top3))
+    AND (SELECT COUNT(*) = COALESCE(
+          CASE WHEN json_valid(p.data_notes) THEN json_extract(p.data_notes,'$.coverage.runners') END, COUNT(*))
+         FROM prediction_runners pr WHERE pr.prediction_id=p.prediction_id)
+    AND (SELECT COUNT(*) = COALESCE(
+          CASE WHEN json_valid(p.data_notes) THEN json_extract(p.data_notes,'$.expected_wagers') END, COUNT(*))
+         FROM wagers w WHERE w.prediction_id=p.prediction_id)
+`;
+
 export async function lockDue(db: D1Database): Promise<number> {
   const r = await db
     .prepare(
       `INSERT OR IGNORE INTO locks (race_id, prediction_id)
        SELECT r.race_id,
               (SELECT p.prediction_id FROM predictions p WHERE p.race_id = r.race_id AND p.created_at < r.post_time
-                ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1)
+                AND ${COMPLETE_PREDICTION} ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1)
        FROM races r LEFT JOIN locks l ON l.race_id = r.race_id
        WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ${NOW_SQL}
-         AND EXISTS (SELECT 1 FROM predictions p WHERE p.race_id = r.race_id AND p.created_at < r.post_time)`,
+         AND EXISTS (SELECT 1 FROM predictions p WHERE p.race_id = r.race_id AND p.created_at < r.post_time
+                     AND ${COMPLETE_PREDICTION})`,
     )
     .run();
   return r.meta.changes ?? 0;
@@ -206,7 +222,7 @@ async function dispatchDocuments(env: Env): Promise<string> {
 type Handler = (req: Request, env: Env, url: URL, m: RegExpMatchArray) => Promise<Response>;
 
 const LATEST_PRED = `COALESCE((SELECT prediction_id FROM locks WHERE race_id = r.race_id),
-  (SELECT MAX(prediction_id) FROM predictions WHERE race_id = r.race_id))`;
+  (SELECT MAX(p.prediction_id) FROM predictions p WHERE p.race_id = r.race_id AND ${COMPLETE_PREDICTION}))`;
 
 const routes: [string, RegExp, Handler][] = [
   ["GET", /^\/api\/history\/horses$/, async (_req, env, url) => {
