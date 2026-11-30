@@ -71,3 +71,39 @@ test("select a racetrack by name from the Performance overview", async ({ page }
   await page.getByRole("button", { name: "All racetracks" }).click();
   await expect(track).toHaveValue("");
 });
+
+test("inspect chart dates and calibration groups with the keyboard", async ({ page }) => {
+  await page.route("**/api/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") {
+      return route.fulfill({ json: { authenticated: true, authRequired: true } });
+    }
+    if (path === "/api/performance") {
+      return route.fulfill({ json: { computed_at: null, tracks: [], stats: {
+        picks: { graded: 2 }, wagers: { wagers: 2, net: 1 },
+        pick_breakdowns: {}, wager_breakdowns: {}, selection_ranking: {}, benchmarks: {},
+        pl_series: [
+          { date: "2026-11-25", wagers_net: -2, top_pick_flat_net: -2 },
+          { date: "2026-11-26", wagers_net: 1, top_pick_flat_net: 3 },
+        ],
+        calibration: [{ predicted: 0.25, actual: 0.5, n: 4 }],
+      } } });
+    }
+    if (path === "/api/models") return route.fulfill({ json: { models: [], events: [], backtests: [] } });
+    if (path === "/api/intelligence") return route.fulfill({ json: { leaders: [], headlines: [] } });
+    if (path === "/api/actual-wagers") return route.fulfill({ json: { rows: [] } });
+    if (path === "/api/tracks") return route.fulfill({ json: { tracks: [] } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/performance");
+  const profit = page.getByRole("img", { name: /Cumulative profit and loss/ });
+  await profit.press("ArrowRight");
+  await expect(page.getByRole("status")).toContainText("11/25/2026");
+  await profit.press("ArrowRight");
+  await expect(page.getByRole("status")).toContainText("11/26/2026");
+  await profit.press("Escape");
+  await expect(page.getByRole("status")).toHaveCount(0);
+
+  await page.getByRole("img", { name: /Predicted versus actual win rate/ }).press("ArrowRight");
+  await expect(page.getByRole("status")).toContainText("4 runners");
+});
