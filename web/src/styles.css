@@ -616,3 +616,18 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 .strip-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 .strip-caret { margin-left: auto; color: var(--ink-3); font-size: 0.8rem; }
 .play-bets { display: flex; flex-direction: column; color: var(--ink-2); }
+
+/* Today: aligned prediction slots, preserving racing saddlecloth colors. */
+.today-race-table .today-rank { width: 3rem; white-space: nowrap; }
+.today-race-table th, .today-race-table td { padding: .55rem .55rem; }
+.today-race-table .today-top-name { font-weight: 600; min-width: 7rem; overflow-wrap: anywhere; }
+.ranked-number { display: inline-flex; width: 2rem; height: 2rem; align-items: center; justify-content: center; vertical-align: middle; }
+.ranked-number .horse-number { box-sizing: border-box; width: 2rem; min-width: 2rem; height: 2rem; padding: 0; font-size: .82rem; }
+.today-pick-grid { display: grid; grid-template-columns: repeat(3, 2rem) minmax(0, 1fr); align-items: end; gap: .45rem; min-width: 0; }
+.today-pick-slot { display: grid; justify-items: center; gap: .2rem; }
+.today-pick-rank { color: var(--ink-3); font-size: .7rem; font-weight: 600; }
+.today-pick-name { align-self: end; min-height: 2rem; display: flex; align-items: center; overflow-wrap: anywhere; font-weight: 600; }
+@media (max-width: 640px) {
+  .race-list-header strong { white-space: normal; overflow-wrap: anywhere; }
+  .race-list-link .today-pick-grid { gap: .6rem; }
+}
