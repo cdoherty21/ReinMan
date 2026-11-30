@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link } from "../main";
 import { fmtDate, money, odds, shiftDate, stamp, todayET, useApi, wagerLabel } from "../lib";
 import { HorseNumber, HorseSelection, Confidence, Empty, ErrorBox, Loading } from "./common";
@@ -86,10 +86,54 @@ function WagerBreakdown({ row, onClose, dimension = "", value = "", scope = "" }
   );
 }
 
+type TrackOption = { track_id: string; name: string | null };
+function TrackSearch({ tracks, selected, onSelect }: { tracks: TrackOption[]; selected: string; onSelect: (id: string) => void }) {
+  const id = useId();
+  const display = (t: TrackOption) => t.name || t.track_id;
+  const chosen = tracks.find(t => t.track_id === selected);
+  const [draft, setDraft] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const q = normalize(draft);
+  const score = (t: TrackOption) => {
+    const n = normalize(display(t)), code = normalize(t.track_id);
+    if (!q) return 0;
+    if (n === q || code === q) return 0;
+    if (n.startsWith(q)) return 1;
+    if (code.startsWith(q)) return 2;
+    if (n.includes(q)) return 3;
+    if (code.includes(q)) return 4;
+    return 99;
+  };
+  const options = tracks.filter(t => score(t) < 99).sort((a,b) => score(a)-score(b) || display(a).localeCompare(display(b))).slice(0,10);
+  const choose = (t: TrackOption) => { onSelect(t.track_id); setOpen(false); setDraft(""); setActive(0); };
+  return <div className="track-autocomplete" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+    <label htmlFor={id}>Racetrack</label>
+    <input id={id} type="search" autoComplete="off" placeholder="Search racetrack…" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={id+"-list"} aria-activedescendant={open && options[active] ? id+"-"+active : undefined}
+      value={open ? draft : chosen ? display(chosen) : selected}
+      onFocus={() => { setDraft(""); setActive(0); setOpen(true); }}
+      onChange={e => { setDraft(e.target.value); setActive(0); setOpen(true); }}
+      onKeyDown={e => {
+        if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive(i => Math.min(i+1, Math.max(0, options.length-1))); }
+        if (e.key === "ArrowUp") { e.preventDefault(); setActive(i => Math.max(0,i-1)); }
+        if (e.key === "Enter" && open && options[active]) { e.preventDefault(); choose(options[active]); }
+        if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
+      }} />
+    {open && <ul id={id+"-list"} role="listbox" className="track-suggestions">
+      {options.map((t,i) => <li key={t.track_id} id={id+"-"+i} role="option" aria-selected={active===i} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(t)}>{display(t)}{t.name && t.name !== t.track_id && <small>{t.track_id}</small>}</li>)}
+      {!options.length && <li role="presentation" className="muted">No matching racetracks</li>}
+    </ul>}
+  </div>;
+}
+
 export function History({ embedded = false, initialTrack = "", dimension = "", value = "", scope = "" }: { embedded?: boolean; initialTrack?: string; dimension?: string; value?: string; scope?: string }) {
   const [from, setFrom] = useState(initialTrack || dimension ? "" : shiftDate(todayET(), -30));
   const [to, setTo] = useState(todayET());
   const [track, setTrack] = useState(initialTrack);
+  const { data: directory } = useApi<{ tracks: TrackOption[] }>("/api/tracks");
+  const tracks = directory?.tracks ?? [];
+  const trackName = (id: string) => tracks.find(t => t.track_id === id)?.name || id;
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Row | null>(null);
   const q = new URLSearchParams({ from, to, page: String(page) });
@@ -100,7 +144,7 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
     <>
       <div className="page-head">
         <div>
-          <h1>{embedded ? "Race history" : "History"}{track && ` · ${track}`}</h1>
+          <h1>{embedded ? "Race history" : "History"}{track && ` · ${trackName(track)}`}</h1>
           <p className="muted">Review every locked pick and result. Top Pick P/L uses a flat $2 win bet. Recommended Bets P/L uses the suggested wagers.</p>
         </div>
       </div>
@@ -108,7 +152,7 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
       <section className="filters">
         <label>From <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} /></label>
         <label>To <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} /></label>
-        <label>Track <input value={track} placeholder="Track ID"  onChange={(e) => { setTrack(e.target.value); setPage(0); }} /></label>
+        <TrackSearch tracks={tracks} selected={track} onSelect={id => { setTrack(id); setPage(0); }} />
         {track && <button className="btn ghost" onClick={() => { setTrack(""); setPage(0); }}>All tracks</button>}
       </section>
       {error && <ErrorBox error={error} />}
@@ -125,7 +169,7 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
                 {data.rows.map((r) => (
                   <tr key={r.race_id}>
                     <td>{fmtDate(r.race_date)}</td>
-                    <td><Link to={`/race/${r.race_id}`}><b>{r.track_id}</b> R{r.race_number}</Link></td>
+                    <td><Link to={`/race/${r.race_id}`}><b>{trackName(r.track_id)}</b> R{r.race_number}</Link></td>
                     <td><HorseNumber number={r.top1} /> {r.top1_name}</td>
                     <td className="num">{odds(r.top1_odds)}</td>
                     <td>{r.status == null ? <span className="muted">Pending</span> : r.status !== "graded" ? <span className="muted">{r.status.replace("_", " ")}</span> :
