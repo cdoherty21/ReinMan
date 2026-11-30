@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Link } from "../main";
+import { History } from "./History";
 import { api, fmtDate, money, pct, signedPct, stamp, todayET, useApi, wagerLabel } from "../lib";
 import { HorseSelection, Empty, ErrorBox, Loading } from "./common";
 import { CalibrationChart, PLChart } from "./Charts";
@@ -30,7 +32,17 @@ const DIMS: [string, string][] = [
   ["model_version", "Model version"], ["day", "Day"], ["month", "Month"], ["year", "Year"],
 ];
 
-export function Performance() {
+export function Performance({ history = false }: { history?: boolean }) {
+  return <>
+    <nav className="performance-tabs seg" aria-label="Performance views">
+      <Link to="/performance" className={!history ? "on" : ""}>Overview</Link>
+      <Link to="/performance?view=history" className={history ? "on" : ""}>Race history</Link>
+    </nav>
+    {history ? <History embedded /> : <PerformanceOverview />}
+  </>;
+}
+
+function PerformanceOverview() {
   const [track, setTrack] = useState("");
   const { data, error } = useApi<{ computed_at: string | null; stats: Stats | null; tracks: { track_id: string; name: string | null }[] }>(
     `/api/performance${track ? `?track=${track}` : ""}`,
