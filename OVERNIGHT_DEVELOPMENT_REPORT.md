@@ -19,8 +19,8 @@ This release improves racing-table imports, corrects several performance summari
 - TypeScript type checking passed for web and Worker code. The repository has no dedicated lint script. Git's whitespace check passed.
 - Vitest passed 26 tests. The production build succeeded. Vite warned about the existing browser compatibility shim and a large lazy-loaded sodium chunk.
 - Playwright passed six scenarios locally. Coverage included model readiness at 390 px and 1280 px, the Stables directory and profile at 390 px, 768 px, and 1280 px, and Settings navigation and key rotation. The browser scenarios used API fixtures.
-- The focused Python run passed 22 tests, including regression cases for overlapping imports, unavailable win payoffs, and dead-heat calibration. SQLite migrations ran through the engine test fixtures.
-- npm audit reported zero known vulnerabilities in the installed npm dependency tree. No production performance benchmark was taken.
+- The full Python suite passed 147 tests locally and in pull request CI. The focused run passed 22 tests, including regressions for overlapping imports, unavailable win payoffs, and dead-heat calibration. The engine tests applied the SQLite migrations.
+- npm audit reported zero known vulnerabilities. The initial Python audit identified advisory entries for the isolated environment's pip. After upgrading pip locally, the audit found zero known vulnerabilities in the installed Python packages. No repository dependencies changed. No production performance benchmark was taken.
 
 ## Production evidence and remaining work
 
@@ -37,4 +37,8 @@ This release improves racing-table imports, corrects several performance summari
 - `ab1ef8f` covers dead heats and responsive learning status.
 - Pull request [#35](https://github.com/cdoherty21/ReinMan/pull/35) contains the implementation.
 
-The release is staged in PR #35. GitHub Actions is the release gate. Production deploys from `main` after successful main-branch CI.
+## Deployment
+
+PR #35 merged as `867e1f0807dbe38d68aaf4ac7222822187b73078`. [PR CI](https://github.com/cdoherty21/ReinMan/actions/runs/46350972269) and [main CI](https://github.com/cdoherty21/ReinMan/actions/runs/46351234903) passed. The existing [Cloudflare deployment workflow](https://github.com/cdoherty21/ReinMan/actions/runs/46351467365) deployed Worker version `f1500f3e-b65b-4223-910a-3b8f327adfac`.
+
+Direct production requests confirmed that the app shell points to the newly deployed JavaScript and that the Today payoff handling and Performance learning status appear in the live bundles. The session endpoint confirmed authentication is required, and an unauthenticated Performance API request returned HTTP 401. Authenticated racing data, the production model's readiness, and the refreshed statistics cache remain unverified.
