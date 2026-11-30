@@ -391,3 +391,18 @@ def test_supplemental_rate_limit_does_not_retry(monkeypatch):
     with pytest.raises(racing_apis.ProviderError):
         source.get("results/2026-11-25")
     assert source.remaining == 31
+
+
+def test_model_promotion_is_conditional_and_repeating_it_writes_nothing(db):
+    from reinman.registry import BASELINE_VERSION, promote, register
+
+    register(db, "new-candidate", "ensemble", {}, {}, "fixture")
+    assert _writes(db, lambda: promote(db, "missing", {}, BASELINE_VERSION)) == 0
+    assert _writes(db, lambda: promote(db, "new-candidate", {}, "outdated")) == 0
+    assert db.scalar("SELECT model_version FROM models WHERE status='champion'") == BASELINE_VERSION
+    assert promote(db, "new-candidate", {}, BASELINE_VERSION)
+    assert db.query("SELECT model_version,status FROM models ORDER BY model_version") == [
+        {"model_version": "new-candidate", "status": "champion"},
+        {"model_version": BASELINE_VERSION, "status": "retired"},
+    ]
+    assert _writes(db, lambda: promote(db, "new-candidate", {}, BASELINE_VERSION)) == 0

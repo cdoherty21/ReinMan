@@ -170,3 +170,25 @@ def test_promotion_waits_for_fresh_races_after_a_registered_candidate(db, monkey
     assert result["fresh_test_races"] == 30
     assert result["fresh_test_required"] == 50
     assert db.scalar("SELECT COUNT(*) FROM models WHERE kind='ensemble'") == 1
+
+
+def test_rollback_requires_a_sufficient_fresh_sample_and_improvement(db, monkeypatch):
+    from types import SimpleNamespace
+    from reinman import registry
+
+    registry.register(db, "current", "ensemble", {}, {}, "fixture")
+    assert registry.promote(db, "current", {}, registry.BASELINE_VERSION)
+    samples = [SimpleNamespace(race_date=f"2025-01-{29 + i * 3 // train.MIN_ROLLBACK_RACES:02d}")
+               for i in range(train.MIN_ROLLBACK_RACES)]
+    current_metrics = {"per_race_ll": [1.0] * len(samples), "ece": 0.05}
+    assert train.evaluate_rollback(db, "current", current_metrics, samples[:-1]) is None
+    assert train.evaluate_rollback(db, "current", current_metrics, [samples[0]] * len(samples)) is None
+
+    restored_metrics = {"per_race_ll": [0.5] * len(samples), "ece": 0.08}
+    monkeypatch.setattr(train, "evaluate", lambda *_: restored_metrics)
+    assert train.evaluate_rollback(db, "current", current_metrics, samples) is None
+
+    restored_metrics["ece"] = 0.05
+    assert train.evaluate_rollback(db, "current", current_metrics, samples) == registry.BASELINE_VERSION
+    assert db.scalar("SELECT model_version FROM models WHERE status='champion'") == registry.BASELINE_VERSION
+    assert db.scalar("SELECT event FROM model_events ORDER BY id DESC LIMIT 1") == "rolled_back"

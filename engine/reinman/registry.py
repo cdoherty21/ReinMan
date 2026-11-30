@@ -39,13 +39,36 @@ def register(db: Database, version: str, kind: str, artifact: dict, metrics: dic
     log_event(db, version, "registered", {"status": status, "window": window})
 
 
-def promote(db: Database, version: str, evidence: dict) -> None:
-    prev = db.query("SELECT model_version FROM models WHERE status='champion'")
-    for p in prev:
-        db.execute("UPDATE models SET status='retired' WHERE model_version=?", [p["model_version"]])
-        log_event(db, p["model_version"], "retired", {"replaced_by": version})
-    db.execute("UPDATE models SET status='champion' WHERE model_version=?", [version])
-    log_event(db, version, "promoted", evidence)
+def promote(db: Database, version: str, evidence: dict, expected_champion: str | None = None) -> bool:
+    """Switch champions atomically, conditional on the candidate and incumbent still matching."""
+    return _activate(db, version, evidence, expected_champion, "candidate", "promoted")
+
+
+def roll_back(db: Database, version: str, evidence: dict, expected_champion: str) -> bool:
+    return _activate(db, version, evidence, expected_champion, "retired", "rolled_back")
+
+
+def _activate(db: Database, version: str, evidence: dict, expected_champion: str | None,
+              previous_status: str, event: str) -> bool:
+    updated = db.query(
+        """WITH eligible AS MATERIALIZED (
+             SELECT 1 FROM models WHERE model_version=? AND status=?
+               AND (? IS NULL OR EXISTS (
+                 SELECT 1 FROM models WHERE model_version=? AND status='champion'
+               ))
+           )
+           UPDATE models SET status=CASE WHEN model_version=? THEN 'champion' ELSE 'retired' END
+           WHERE (status='champion' OR model_version=?) AND EXISTS (SELECT 1 FROM eligible)
+           RETURNING model_version, status""",
+        [version, previous_status, expected_champion, expected_champion, version, version],
+    )
+    if not updated:
+        return False
+    for row in updated:
+        if row["status"] == "retired":
+            log_event(db, row["model_version"], "retired", {"replaced_by": version})
+    log_event(db, version, event, evidence)
+    return True
 
 
 def reject(db: Database, version: str, evidence: dict) -> None:

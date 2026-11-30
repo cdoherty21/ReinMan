@@ -232,7 +232,7 @@ function Models() {
   const { data, error } = useApi<{ models: Model[]; events: { id: number; at: string; model_version: string | null; event: string; details: Record<string, unknown> }[]; backtests: { id: number; at: string; test_window: string; metrics: { races: number; mean: Record<string, number | null>; bets: Record<string, { n: number; roi: number | null }> } }[] }>("/api/models");
   const status = useApi<{ jobs: { id: number; job: string; started_at: string; status: string; details: string | null }[]; counts: Record<string, number | string | null>; champion: { model_version: string } | null }>("/api/status");
   const evaluation = data?.events.find((event) =>
-    ["training_skipped", "promoted", "rejected"].includes(event.event));
+    ["training_skipped", "promoted", "rejected", "rolled_back", "promotion_deferred"].includes(event.event));
   const readiness = evaluation?.details;
   return (
     <section className="card">
@@ -249,7 +249,10 @@ function Models() {
           ? readiness?.status === "awaiting_fresh_test"
             ? "Waiting for fresh test races"
             : "Insufficient training or validation data"
-          : evaluation.event === "promoted" ? "Candidate promoted" : "Champion retained"}
+          : evaluation.event === "promoted" ? "Candidate promoted"
+          : evaluation.event === "rolled_back" ? "Previous champion restored"
+          : evaluation.event === "promotion_deferred" ? "Champion changed during evaluation"
+          : "Champion retained"}
         {typeof readiness?.race_days === "number" && ` · ${readiness.race_days} usable race days`}
         {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}
         {typeof readiness?.fresh_test_races === "number" && typeof readiness.fresh_test_required === "number"
