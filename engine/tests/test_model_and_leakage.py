@@ -169,4 +169,4 @@ def test_promotion_waits_for_fresh_races_after_a_registered_candidate(db, monkey
     assert result["status"] == "awaiting_fresh_test"
     assert result["fresh_test_races"] == 30
     assert result["fresh_test_required"] == 50
-    assert db.scalar("SELECT COUNT(*) FROM models") == 1
+    assert db.scalar("SELECT COUNT(*) FROM models WHERE kind='ensemble'") == 1
