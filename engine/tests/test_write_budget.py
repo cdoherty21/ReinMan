@@ -422,3 +422,13 @@ def test_changed_runner_identity_refreshes_snapshot_only_once(db):
         "SELECT horse_name FROM prediction_runners WHERE program_number='1' ORDER BY prediction_id"
     ) == [{"horse_name": "Horse 1"}, {"horse_name": "Replacement Horse"}]
     assert _writes(db, lambda: predict.predict_date(db, "2026-11-24")) == 0
+
+
+def test_new_wager_settlement_marks_performance_cache_stale(db):
+    from reinman.cli import stats_stale
+
+    db.insert("stats_cache", {"key": "overall", "json": "{}", "computed_at": "2026-01-01T10:00:00Z"})
+    assert stats_stale(db) is False
+    db.insert("wager_grades", {"wager_id": 1, "status": "lost", "payout": 0,
+                              "graded_at": "2026-01-01T11:00:00Z"})
+    assert stats_stale(db) is True

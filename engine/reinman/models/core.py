@@ -232,7 +232,7 @@ class GBMScorer:
 # ---------------------------------------------------------------- ensemble + blend
 def market_logp(odds: np.ndarray) -> np.ndarray | None:
     """Log of overround-normalized market probabilities; None if any runner lacks odds."""
-    if odds is None or len(odds) == 0 or np.any(~np.isfinite(odds)):
+    if odds is None or len(odds) == 0 or np.any(~np.isfinite(odds) | (odds < 0)):
         return None
     p = 1.0 / (odds + 1.0)
     return np.log(p / p.sum())
@@ -310,7 +310,8 @@ class MarketBaseline:
         m = market_logp(odds) if odds is not None else None
         if m is None:
             ml = X[:, FEATURES.index("ml_logp")]
-            p = race_softmax(ml) if np.isfinite(ml).all() else np.full(len(X), 1 / len(X))
+            complete = np.all(X[:, FEATURES.index("has_ml")] > 0)
+            p = race_softmax(ml) if complete and np.isfinite(ml).all() else np.full(len(X), 1 / len(X))
         else:
             p = np.exp(m)
         return p, {"market": p}

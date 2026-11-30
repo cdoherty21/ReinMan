@@ -7,7 +7,7 @@ import logging
 from .db import Database
 from .medication import normalize
 from .sources.tracks import track_info
-from .util import jockey_id, norm_name, now_iso, parse_iso, trainer_id
+from .util import jockey_id, norm_name, now_iso, parse_iso, parse_odds, trainer_id
 
 log = logging.getLogger("reinman.ingest")
 
@@ -23,6 +23,7 @@ FAR_MOVE = 0.10   # relative change in implied probability that is kept far from
 
 def odds_worth_saving(new: float | None, old: float | None, minutes_to_post: float | None,
                       far_move: float = FAR_MOVE, near_post: float = NEAR_POST_MIN) -> bool:
+    new, old = parse_odds(new), parse_odds(old)
     if new is None:
         return False
     if old is None:
@@ -142,6 +143,8 @@ def store_card(db: Database, card: dict, source: str | None = None, fresh: dict 
         live_read, pools_read, held = {}, {}, []
         for rn in r["runners"]:
             rn = canonical_people(rn)
+            rn["ml_odds"] = parse_odds(rn.get("ml_odds"))
+            rn["live_odds"] = parse_odds(rn.get("live_odds"))
             p = prev_runners.get(rn["program_number"])
             if p is not None:
                 if rn.get("scratched") and not p["scratched"]:
@@ -149,7 +152,7 @@ def store_card(db: Database, card: dict, source: str | None = None, fresh: dict 
                 # Compare people, not spellings: sources write the same rider differently.
                 if rn.get("jockey_id") and canonical_people(p).get("jockey_id") not in (None, rn["jockey_id"]):
                     reasons.append("jockey")
-                lo, po = rn.get("live_odds"), p.get("live_odds")
+                lo, po = rn.get("live_odds"), parse_odds(p.get("live_odds"))
                 if lo is not None and po is not None:
                     a, b = 1 / (lo + 1), 1 / (po + 1)
                     if abs(a - b) / max(b, 1e-6) > ODDS_MOVE:
@@ -179,7 +182,7 @@ def store_card(db: Database, card: dict, source: str | None = None, fresh: dict 
                 live_read[rn["program_number"]] = lo
             if rn.get("win_pool") is not None:
                 pools_read[rn["program_number"]] = {k: rn.get(f"{k}_pool") for k in ("win", "place", "show")}
-            old_odds = p.get("live_odds") if p else None
+            old_odds = parse_odds(p.get("live_odds")) if p else None
             keep = odds_worth_saving(lo, old_odds, to_post, far_move)
             if not keep and p is not None:
                 rows[-1]["live_odds"] = old_odds  # small move: keep the stored value

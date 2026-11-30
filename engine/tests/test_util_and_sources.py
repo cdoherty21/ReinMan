@@ -5,7 +5,8 @@ from reinman.wagertypes import normalize_wager_type
 
 
 @pytest.mark.parametrize("txt,val", [("5/2", 2.5), ("8-1", 8.0), ("9-5", 1.8), ("EVEN", 1.0), ("3", 3.0),
-                                     ("", None), ("SCR", None), (None, None), ("1/9", 1 / 9)])
+                                     ("", None), ("SCR", None), (None, None), ("1/9", 1 / 9),
+                                     (True, None), (float("inf"), None), (-1, None), ("9" * 400, None)])
 def test_parse_odds(txt, val):
     assert parse_odds(txt) == (pytest.approx(val) if val is not None else None)
 

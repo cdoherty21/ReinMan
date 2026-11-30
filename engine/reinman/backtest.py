@@ -20,7 +20,8 @@ from .db import Database
 from .features import build_dataset
 from .grading import entry
 from .models import MarketBaseline
-from .train import fit_candidate, market_odds
+from .probability import odds_array
+from .train import fit_candidate
 
 
 def _payoffs(db: Database) -> dict:
@@ -38,7 +39,7 @@ def run(db: Database, start_month: str | None = None, min_train: int = 1000) -> 
     pay = _payoffs(db)
     months = sorted({s.race_date[:7] for s in samples})
     agg = defaultdict(list)
-    bets = defaultdict(lambda: {"n": 0, "wagered": 0.0, "returned": 0.0})
+    bets = defaultdict(lambda: {"n": 0, "unpriced": 0, "wagered": 0.0, "returned": 0.0})
     folds = []
     for m in months:
         if start_month and m < start_month:
@@ -56,8 +57,9 @@ def run(db: Database, start_month: str | None = None, min_train: int = 1000) -> 
         for s in test:
             win = s.finish == 1
             progs = [entry(r["program_number"]) for r in s.runners]
-            ml = np.array([r["ml_odds"] if r["ml_odds"] is not None else np.nan for r in s.runners], float)
-            close = np.array([r["live_odds"] if r["live_odds"] is not None else np.nan for r in s.runners], float)
+            winners = {prog for prog, won in zip(progs, win) if won}
+            ml = odds_array(s.runners, "ml_odds")
+            close = odds_array(s.runners, "live_odds")
             p, _ = model.predict(s.X, ml if np.all(np.isfinite(ml)) else None)  # pre-race info only
             pb, _ = base.predict(s.X, ml if np.all(np.isfinite(ml)) else None)
             agg["ll_model"].append(-math.log(max(float(p[win].sum()), 1e-12)))
@@ -73,14 +75,14 @@ def run(db: Database, start_month: str | None = None, min_train: int = 1000) -> 
                 agg["top_close_fav"].append(float(win[int(np.argmin(close))]))
             payoffs = pay.get(s.race_id, {})
             i = int(np.argmax(p))
-            _bet(bets["top_pick_flat"], progs[i], payoffs)
+            _bet(bets["top_pick_flat"], progs[i], payoffs, winners)
             for j in range(len(p)):
                 if np.isfinite(ml[j]) and p[j] >= POLICY.win_min_prob and ml[j] <= POLICY.win_max_odds \
                         and p[j] * (ml[j] + 1) - 1 >= POLICY.win_min_edge_ml:
-                    _bet(bets["value_vs_morning_line"], progs[j], payoffs)
+                    _bet(bets["value_vs_morning_line"], progs[j], payoffs, winners)
                 if np.isfinite(close[j]) and p[j] >= POLICY.win_min_prob and close[j] <= POLICY.win_max_odds \
                         and p[j] * (close[j] + 1) - 1 >= POLICY.win_min_edge_live:
-                    _bet(bets["value_at_closing_odds_unattainable"], progs[j], payoffs)
+                    _bet(bets["value_at_closing_odds_unattainable"], progs[j], payoffs, winners)
         folds.append(fold)
     mean = {k: (float(np.mean(v)) if v else None) for k, v in agg.items()}
     for b in bets.values():
@@ -94,7 +96,10 @@ def run(db: Database, start_month: str | None = None, min_train: int = 1000) -> 
     return metrics
 
 
-def _bet(acc: dict, prog: str, payoffs: dict) -> None:
+def _bet(acc: dict, prog: str, payoffs: dict, winners: set[str]) -> None:
+    if prog in winners and prog not in payoffs:
+        acc["unpriced"] += 1
+        return
     acc["n"] += 1
     acc["wagered"] += 2.0
     acc["returned"] += payoffs.get(prog, 0.0)

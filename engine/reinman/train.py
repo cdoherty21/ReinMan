@@ -20,7 +20,7 @@ from .config import POLICY
 from .db import Database
 from .features import RaceSample, build_dataset
 from .models import Ensemble, ExplodedLogit, GBMScorer, load_model
-from .probability import DEFAULT_LAMBDAS, fit_lambdas
+from .probability import DEFAULT_LAMBDAS, fit_lambdas, odds_array
 from .registry import champion, log_event, new_version, promote, register, reject, roll_back
 
 log = logging.getLogger("reinman.train")
@@ -29,7 +29,7 @@ log = logging.getLogger("reinman.train")
 def market_odds(s: RaceSample) -> np.ndarray | None:
     # Historical runner rows may contain closing odds updated after the race.
     # Morning lines are the reproducible pre-race market input.
-    ml = np.array([r["ml_odds"] if r["ml_odds"] is not None else np.nan for r in s.runners], float)
+    ml = odds_array(s.runners, "ml_odds")
     return ml if np.all(np.isfinite(ml)) else None
 
 

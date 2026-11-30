@@ -147,3 +147,14 @@ available for one horse contributes one horse’s worth of evidence.
 CSV imports recognize comma, semicolon, tab, and pipe delimiters from a bounded
 sample. The importer handles a leading byte-order mark and preserves quoted
 values such as a trainer name containing a comma.
+
+### Odds validation and backtest accounting
+
+Numeric and fractional odds are checked for usable finite, non-negative values
+across ingestion, race features, prediction, and historical evaluation. The
+market baseline uses an explicitly uniform prior when the morning line is
+incomplete and no complete market line is available. Backtests track winning
+tickets with unavailable payoffs separately from priced hypothetical wagers.
+
+The scheduled performance refresh now reacts when only a wager settles. It
+also detects those settlements after a refresh was deferred by the write budget.

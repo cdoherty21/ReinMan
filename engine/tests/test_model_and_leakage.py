@@ -207,3 +207,21 @@ def test_data_coverage_distinguishes_partial_and_missing_runner_evidence():
     assert coverage["horse_history"] == 1
     assert coverage["speed_figures"] == 1
     assert coverage["jockey_trainer"] == 0
+
+
+def test_market_baseline_uses_uniform_prior_for_an_incomplete_line():
+    fields = np.zeros((3, len(FEATURES)))
+    fields[:, FEATURES.index("ml_logp")] = np.log([0.6, 0.25, 0.15])
+    fields[:, FEATURES.index("has_ml")] = [1, 0, 1]
+    model = MarketBaseline()
+    for market in (None, np.array([1.0, -1.0, 4.0])):
+        probabilities, _ = model.predict(fields, market)
+        assert probabilities == pytest.approx([1 / 3] * 3)
+
+
+def test_backtest_excludes_winners_without_payoffs():
+    record = {"n": 0, "unpriced": 0, "wagered": 0.0, "returned": 0.0}
+    backtest._bet(record, "2", {}, {"2", "3"})
+    backtest._bet(record, "3", {"3": 10.0}, {"2", "3"})
+    backtest._bet(record, "1", {}, {"2", "3"})
+    assert record == {"n": 2, "unpriced": 1, "wagered": 4.0, "returned": 10.0}

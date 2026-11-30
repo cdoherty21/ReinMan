@@ -23,6 +23,7 @@ import numpy as np
 from .db import Database
 from . import figures as rm_figures, historical, horse_profiles, medication
 from .ingest import canonical_people, result_name_key, unambiguous_programs
+from .probability import odds_array
 from .util import days_between, norm_name
 from .sources.tracks import track_info
 from .sources import formfav
@@ -293,7 +294,7 @@ def featurize_race(h: HistoryBuilder, race: dict, runners: list[dict]) -> tuple[
     d30, d365 = _sub_days(d, 30), _sub_days(d, 365)
     h.asof = d
     base = h.base_rate()
-    ml = np.array([r.get("ml_odds") if r.get("ml_odds") is not None else np.nan for r in live], dtype=float)
+    ml = odds_array(live, "ml_odds")
     mlp = 1.0 / (ml + 1.0)
     has_ml = ~np.isnan(mlp)
     if has_ml.any():
