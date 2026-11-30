@@ -643,3 +643,8 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 .bets li:last-child .today-bet-row { border-bottom:0; }
 .bets li .today-bet-row > a { display:inline; padding:0; border:0; }
 @media(max-width:640px){ .bets li .today-bet-row { grid-template-columns:4rem minmax(0,1fr); } .bets li .today-bet-row > :nth-child(n+3) { grid-column:1/-1; } }
+
+.performance-tabs { display:flex; width:max-content; max-width:100%; margin:0 0 1rem; gap:.25rem; }
+.performance-tabs a { padding:.55rem .85rem; border-radius:5px; color:var(--green-800); font-weight:600; text-decoration:none; }
+.performance-tabs a.on { background:var(--green-800); color:var(--cream); }
+.performance-tabs a:focus-visible { outline:2px solid var(--gold); outline-offset:2px; }
