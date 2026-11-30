@@ -206,6 +206,17 @@ const LATEST_PRED = `COALESCE((SELECT prediction_id FROM locks WHERE race_id = r
   (SELECT MAX(prediction_id) FROM predictions WHERE race_id = r.race_id))`;
 
 const routes: [string, RegExp, Handler][] = [
+  ["GET", /^\/api\/history\/horses$/, async (_req, env, url) => {
+    const q = (url.searchParams.get("q") || "").trim().slice(0, 100).toLowerCase();
+    if (!q) return json({ horses: [] });
+    return json({ horses: await all(env.DB,
+      `SELECT u.horse_id, MAX(u.horse_name) AS name
+       FROM runners u WHERE instr(lower(u.horse_name), ?) > 0
+       AND EXISTS (SELECT 1 FROM locks l WHERE l.race_id=u.race_id)
+       GROUP BY u.horse_id
+       ORDER BY CASE WHEN lower(MAX(u.horse_name))=? THEN 0 WHEN instr(lower(MAX(u.horse_name)),?)=1 THEN 1 ELSE 2 END, name
+       LIMIT 12`, q, q, q) });
+  }],
   ["GET", /^\/api\/tracks$/, async (_req, env) => json({ tracks: await all(env.DB, "SELECT track_id, name FROM tracks ORDER BY name, track_id") })],
   [
     "GET",
@@ -409,6 +420,7 @@ const routes: [string, RegExp, Handler][] = [
       const from = url.searchParams.get("from") || "0000-00-00";
       const to = url.searchParams.get("to") || "9999-12-31";
       const track = url.searchParams.get("track");
+      const horse = url.searchParams.get("horse");
       const page = Math.max(0, Math.trunc(Number(url.searchParams.get("page") || 0)) || 0);
       const dim = url.searchParams.get("dimension");
       const value = url.searchParams.get("value");
@@ -429,7 +441,7 @@ const routes: [string, RegExp, Handler][] = [
       if (dim && (value === null || (!expr && !(wagerView && wagerExpr)))) return json({error:"Invalid history filter"},400);
       const wagerFilter = wagerView && dim && wagerExpr ? ` AND (${wagerExpr}) = ?` : "";
       const raceFilter = dim && !(wagerView && wagerExpr) ? ` AND (${expr}) = ?` : "";
-      const args = [...(wagerFilter ? [value] : []), from, to, track, track, ...(raceFilter ? [value] : []), page * 100];
+      const args = [...(wagerFilter ? [value] : []), from, to, track, track, horse, horse, ...(raceFilter ? [value] : []), page * 100];
       const rows = await all(
         env.DB,
         `WITH scoped_wagers AS (SELECT w.* FROM wagers w ${dim && wagerView ? "JOIN wager_grades settled ON settled.wager_id=w.wager_id" : ""} WHERE 1=1 ${wagerFilter})
@@ -448,7 +460,7 @@ const routes: [string, RegExp, Handler][] = [
                  WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_status
          FROM locks l JOIN races r ON r.race_id = l.race_id JOIN predictions p ON p.prediction_id = l.prediction_id
          LEFT JOIN grades g ON g.race_id = l.race_id
-         WHERE r.race_date BETWEEN ? AND ? AND (? IS NULL OR r.track_id = ?) ${raceFilter}
+         WHERE r.race_date BETWEEN ? AND ? AND (? IS NULL OR r.track_id = ?) AND (? IS NULL OR EXISTS (SELECT 1 FROM runners u WHERE u.race_id=r.race_id AND u.horse_id=?)) ${raceFilter}
          ${dim ? (wagerView ? "AND EXISTS (SELECT 1 FROM scoped_wagers w WHERE w.prediction_id=p.prediction_id)" : "AND g.race_id IS NOT NULL") : ""}
          ORDER BY r.post_time DESC LIMIT 100 OFFSET ?`,
         ...args,
