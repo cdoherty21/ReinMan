@@ -94,3 +94,12 @@ within 30 minutes earns an extra odds read. Barn and health news is a caution fl
 using it passes the promotion gate. Reddit is not used: Reddit closed public Data API
 access requests, so the planned on-demand lookup was removed (`docs/REDDIT.md`).
 
+
+### Fresh races for each promotion decision
+
+Candidate evaluation uses only races dated after the end of every previously
+registered ensemble test window, including rejected candidates. The cutoff
+also recognizes test windows recorded by older releases. Previously evaluated
+races can contribute to fitting or validation if they fall within those
+chronological partitions. When the fresh test partition has fewer than the
+required races, the learning audit reports the count and retains the champion.
