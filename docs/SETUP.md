@@ -206,3 +206,29 @@ unmatched cards are skipped. Form snapshots are captured before post, preserve e
 and enter the normal model promotion process. Official grading still uses the existing sources.
 Run reinman-daily manually with force to activate the first import. The automation log reports
 matched races and updated runners.
+
+### Racing integrations
+
+Account → Settings → Integrations shows the last check from the daily data job.
+Keep provider keys in GitHub Actions repository secrets. The daily workflow reads
+`FORMFAV_API_KEY`, `PUNTERSEDGE_API_KEY`, `FIRECRAWL_API_KEY`,
+`HORSERACINGAPI_KEY`, `APIHORSERACING_KEY`, and `SPORTSTATS_API_KEY`.
+A provider can accept a key while restricting particular endpoints or dates under
+its plan. The status records the last attempted request in that daily run.
+
+The GitHub settings link works independently of in-app rotation. To enable
+rotation from Rein Man, configure the Worker secret
+`GITHUB_INTEGRATION_SECRETS_TOKEN` with a fine-grained GitHub token scoped to
+`cdoherty21/ReinMan` and repository **Secrets: write**. Keep it separate
+from the workflow dispatch token. The Worker requires private sign-in and only
+accepts encrypted replacements for the six listed integration secrets. The
+browser seals a replacement using GitHub's public key before sending it. The
+next daily run verifies the replacement. Existing provider keys can stay where
+they are.
+
+The two results feeds collect yesterday's U.S. finishing orders. The home race
+page uses a matched order from HorseRacingAPI.org first, with APIHorseRacing.com
+as a fallback when a verified settlement is still missing. These records are
+display-only and never settle wagers. SportStatsAPI can supply missing surface
+and distance for an existing card after an unambiguous match by track, local
+date, post time where available, and field. It never inserts new races.

@@ -32,6 +32,9 @@ jobs:
       D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
       # Read-only use: today's account-wide D1 rows written (engine/reinman/quota.py).
       CLOUDFLARE_ANALYTICS_TOKEN: ${{ secrets.CLOUDFLARE_ANALYTICS_TOKEN || secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      HORSERACINGAPI_KEY: ${{ secrets.HORSERACINGAPI_KEY }}
+      APIHORSERACING_KEY: ${{ secrets.APIHORSERACING_KEY }}
+      SPORTSTATS_API_KEY: ${{ secrets.SPORTSTATS_API_KEY }}
       FORMFAV_API_KEY: ${{ secrets.FORMFAV_API_KEY }}
       PUNTERSEDGE_API_KEY: ${{ secrets.PUNTERSEDGE_API_KEY }}
       FIRECRAWL_API_KEY: ${{ secrets.FIRECRAWL_API_KEY }}

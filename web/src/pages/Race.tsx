@@ -95,6 +95,8 @@ type RaceResp = {
   results: { program_number: string | null; horse_name: string; finish_position: number; win_payoff: number | null; place_payoff: number | null; show_payoff: number | null; dead_heat: number }[];
   payoffs: { wager_type: string; wager_name: string | null; winning_numbers: string; payoff_amount: number | null; base_amount: number | null }[];
   changes: { change_type: string | null; text: string; seen_at: string }[];
+  supplemental?: null | { source: string; finishers: { horse_name: string; finish_position: number }[] };
+  sportStats?: null | { surface?: string; distance?: string };
   grade: null | { top1_finish: number | null; winner_rank: number | null; status: string };
   docNotes?: DocNote[];
 };
@@ -403,6 +405,32 @@ export function Race({ id }: { id: string }) {
         </section>
       )}
 
+      {data.sportStats && (!race.surface || !race.distance_yards) && (
+        <p className="muted small">
+          {!race.surface && data.sportStats.surface ? `Surface: ${data.sportStats.surface}. ` : ""}
+          {!race.distance_yards && data.sportStats.distance ? `Distance: ${data.sportStats.distance}. ` : ""}
+          <a href="https://sportstatsapi.com/" target="_blank" rel="noopener noreferrer">Data: SportStatsAPI</a>
+        </p>
+      )}
+      {data.supplemental && results.length === 0 && (
+        <section className="card">
+          <h2>Reported Finish Order</h2>
+          <p className="muted">
+            {data.supplemental.source === "horseracingapi" ? "HorseRacingAPI.org" : "APIHorseRacing.com"}
+            {" · Awaiting verified settlement"}
+          </p>
+          <div className="table-wrap">
+            <table className="data">
+              <thead><tr><th>Fin</th><th>Horse</th></tr></thead>
+              <tbody>
+                {data.supplemental.finishers.map((f) => (
+                  <tr key={f.horse_name}><td>{f.finish_position}</td><td>{f.horse_name}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
       {results.length > 0 && (
         <section className="card">
           <h2>Official Results</h2>

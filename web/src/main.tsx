@@ -13,6 +13,8 @@ const Opportunities = lazy(() => import("./pages/Opportunities").then((m) => ({ 
 const Performance = lazy(() => import("./pages/Performance").then((m) => ({ default: m.Performance })));
 const Documents = lazy(() => import("./pages/Documents").then((m) => ({ default: m.Documents })));
 
+const Settings = lazy(() => import("./pages/Settings"));
+
 const Stables = lazy(() => import("./pages/Stables").then(m => ({ default: m.Stables })));
 
 const NAV = [
@@ -138,11 +140,6 @@ function Reset() {
       <button className="btn primary" disabled={busy || !token || pw.length < 10 || !pw2}>{busy ? "Saving…" : "Set new password"}</button>
     </AuthCard>
   );
-}
-
-function Settings() {
-  const providers = [["FormFav", "FORMFAV_API_KEY"], ["HorseRacingAPI.org", "HORSERACINGAPI_KEY"], ["APIHorseRacing.com", "APIHORSERACING_KEY"], ["SportStatsAPI", "SPORTSTATS_API_KEY"], ["PuntersEdge", "PUNTERSEDGE_API_KEY"], ["Firecrawl", "FIRECRAWL_API_KEY"]];
-  return <section><h1>Settings</h1><h2>Integrations</h2><p className="muted">Manage credentials securely in GitHub Actions. Keys are never displayed in Rein Man.</p>{providers.map(([name, key]) => <article key={key} style={{border:"1px solid currentColor",borderRadius:10,padding:16,marginBottom:12}}><h3>{name}</h3><p className="muted">○ Connection not verified here</p><p><code>{key}</code></p><a href="https://github.com/cdoherty21/ReinMan/settings/secrets/actions" target="_blank" rel="noopener noreferrer">Manage or rotate key ↗</a></article>)}</section>;
 }
 
 function Shell({ authRequired }: { authRequired: boolean }) {
