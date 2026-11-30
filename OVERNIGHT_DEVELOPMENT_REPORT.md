@@ -130,3 +130,20 @@ GitHub reports this repository as public. The manually dispatched inspection
 workflow can print uploaded filenames and raw extracted text. It now runs only
 when GitHub reports a private repository. The authenticated document library
 continues to serve original uploads.
+
+### Prediction input changes
+
+A change to the horse occupying a program number now creates a new pre-post
+snapshot even when probabilities stay the same. Changes in available evidence
+groups also refresh the recorded explanation. The earlier snapshot remains
+available, and rerunning identical inputs writes nothing.
+
+Race analysis shows how many live runners have evidence in each factor group.
+The completeness component of confidence uses field coverage, so a figure
+available for one horse contributes one horse’s worth of evidence.
+
+### Delimited racing tables
+
+CSV imports recognize comma, semicolon, tab, and pipe delimiters from a bounded
+sample. The importer handles a leading byte-order mark and preserves quoted
+values such as a trainer name containing a comma.

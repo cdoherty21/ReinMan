@@ -111,6 +111,8 @@ def test_material_change_rules():
             "probs": {"1": 0.405, "2": 0.595}, "wagers": set()}
     assert predict.material_change(a, None) == "first"
     assert predict.material_change(a, last) is None
+    enriched_notes = {**a["data_notes"], "unavailable": ["horse_history"]}
+    assert predict.material_change({**a, "data_notes": enriched_notes}, last) == "data_availability"
     assert predict.material_change(a, {**last, "probs": {"1": 0.42, "2": 0.58}}) == "probabilities"
     assert predict.material_change(a, {**last, "row": {**last["row"], "inputs_hash": "y"}}) == "inputs"
     assert predict.material_change(a, {**last, "row": {**last["row"], "top1": "2"}}) == "selection"
@@ -406,3 +408,17 @@ def test_model_promotion_is_conditional_and_repeating_it_writes_nothing(db):
         {"model_version": BASELINE_VERSION, "status": "retired"},
     ]
     assert _writes(db, lambda: promote(db, "new-candidate", {}, BASELINE_VERSION)) == 0
+
+
+def test_changed_runner_identity_refreshes_snapshot_only_once(db):
+    card = _card(_future(120))
+    ingest.store_card(db, card, "fixture")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 1
+    card["races"][0]["runners"][0].update(horse_id="replacement", horse_name="Replacement Horse")
+    ingest.store_card(db, card, "fixture")
+
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 1
+    assert db.query(
+        "SELECT horse_name FROM prediction_runners WHERE program_number='1' ORDER BY prediction_id"
+    ) == [{"horse_name": "Horse 1"}, {"horse_name": "Replacement Horse"}]
+    assert _writes(db, lambda: predict.predict_date(db, "2026-11-24")) == 0

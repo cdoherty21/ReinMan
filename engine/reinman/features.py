@@ -729,22 +729,22 @@ def build_dataset(db: Database, start: str | None = None, end: str | None = None
     return samples
 
 
-def data_availability(X: np.ndarray) -> dict[str, bool]:
-    """Which factor groups had data for this race."""
-    def any_col(names):
+def data_coverage(X: np.ndarray) -> dict[str, int]:
+    """Number of live runners with usable data in each evidence group."""
+    def with_data(names):
         idx = [FEATURES.index(n) for n in names]
-        return bool(np.isfinite(X[:, idx]).any())
+        return int(np.count_nonzero(np.isfinite(X[:, idx]).any(axis=1)))
     return {
-        "morning_line": bool(np.nanmax(X[:, FEATURES.index("has_ml")]) > 0) if len(X) else False,
-        "horse_history": bool((X[:, FEATURES.index("h_no_history")] == 0).any()) if len(X) else False,
-        "jockey_trainer": any_col(["j_win", "t_win", "jockey_snapshot_win", "trainer_snapshot_win"]),
-        "pedigree": any_col(["sire_surface_win", "dam_surface_win", "damsire_surface_win"]),
-        "travel": any_col(["travel_miles_log"]),
-        "post_bias": any_col(["post_bias"]),
-        "speed_figures": any_col(["pp_last_speed", "beyer_latest", "rm_speed_last"]),
-        "pace_figures": any_col(["pp_early_pos", "rm_early_avg3"]),
-        "trouble_notes": any_col(["pp_last_trouble"]),
-        "workouts": any_col(["pp_works_30d"]),
+        "morning_line": int(np.count_nonzero(X[:, FEATURES.index("has_ml")] > 0)),
+        "horse_history": int(np.count_nonzero(X[:, FEATURES.index("h_no_history")] == 0)),
+        "jockey_trainer": with_data(["j_win", "t_win", "jockey_snapshot_win", "trainer_snapshot_win"]),
+        "pedigree": with_data(["sire_surface_win", "dam_surface_win", "damsire_surface_win"]),
+        "travel": with_data(["travel_miles_log"]),
+        "post_bias": with_data(["post_bias"]),
+        "speed_figures": with_data(["pp_last_speed", "beyer_latest", "rm_speed_last"]),
+        "pace_figures": with_data(["pp_early_pos", "rm_early_avg3"]),
+        "trouble_notes": with_data(["pp_last_trouble"]),
+        "workouts": with_data(["pp_works_30d"]),
     }
 
 

@@ -88,7 +88,7 @@ type RaceResp = {
     prediction_id: number; created_at: string; model_version: string; top1: string; top2: string | null; top3: string | null;
     most_likely: string; value_pick: string | null; dark_horse: string | null; confidence: string; confidence_score: number;
     decision: string; take: string; pace: { scenario: string; early_speed_count: number } | null;
-    data_notes: { unavailable: string[]; odds_basis: string; odds_as_of?: string | null; watch?: Watch[];
+    data_notes: { unavailable: string[]; coverage?: { runners: number; factors: Record<string, number> }; odds_basis: string; odds_as_of?: string | null; watch?: Watch[];
       news_events?: NewsEvent[] } | null;
   };
   picks: Pick[]; wagers: Wager[]; runners: Runner[];
@@ -151,6 +151,7 @@ export function Race({ id }: { id: string }) {
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading />;
   const { race, prediction: p, picks, runners, wagers, results } = data;
+  const coverage = p?.data_notes?.coverage;
   const byProg = new Map(runners.map((r) => [r.program_number, r]));
   const name = (prog: string | null) => (prog ? <><HorseNumber number={prog} /> {byProg.get(prog)?.horse_name ?? ""}</> : "—");
   const scratched = runners.filter((r) => r.scratched);
@@ -272,6 +273,12 @@ export function Race({ id }: { id: string }) {
               );
             })()}
             {scratched.length > 0 && <p className="muted small">Scratched: {scratched.map((s, i) => <Fragment key={s.program_number}>{i > 0 && ", "}<HorseNumber number={s.program_number} /> {s.horse_name}</Fragment>)}</p>}
+            {coverage && <details>
+              <summary>Evidence coverage by factor</summary>
+              <ul>{Object.entries(coverage.factors).map(([factor, count]) => (
+                <li key={factor}>{FACTOR_NAMES[factor] ?? factor} · {count} of {coverage.runners} runners</li>
+              ))}</ul>
+            </details>}
             {p.data_notes && p.data_notes.unavailable.length > 0 && (
               <p className="notice small">
                 Not available for this race from the current data source:{" "}
