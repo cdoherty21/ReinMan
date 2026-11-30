@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 for (const width of [390, 1280]) {
   test(`Performance shows the latest training evaluation at ${width}px`, async ({ page }) => {
+    const waitingForFreshRaces = width === 390;
     await page.setViewportSize({ width, height: 820 });
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -17,7 +18,12 @@ for (const width of [390, 1280]) {
             models: [], backtests: [],
             events: [{
               id: 1, at: "2026-11-29T12:00:00Z", model_version: null, event: "training_skipped",
-              details: { race_days: 10, races: 100, runner_starts: 600 },
+              details: {
+                race_days: 10, races: 100, runner_starts: 600,
+                ...(waitingForFreshRaces ? {
+                  status: "awaiting_fresh_test", fresh_test_races: 24, fresh_test_required: 50,
+                } : {}),
+              },
             }],
           },
         });
@@ -28,9 +34,11 @@ for (const width of [390, 1280]) {
       return route.fulfill({ status: 404, json: {} });
     });
     await page.goto("/performance");
-    await expect(page.getByText(/Insufficient training or validation data/)).toContainText(
-      "10 usable race days · 100 usable races · 600 runner starts",
-    );
+    const status = waitingForFreshRaces ? "Waiting for fresh test races" : "Insufficient training or validation data";
+    const evaluation = page.getByText(status, { exact: false });
+    await expect(evaluation).toContainText("10 usable race days · 100 usable races");
+    await expect(evaluation).toContainText("600 runner starts");
+    if (waitingForFreshRaces) await expect(evaluation).toContainText("24 of 50 fresh test races");
     await expect(page.getByRole("heading", { name: "Model Learning & Audit" })).toBeVisible();
   });
 }

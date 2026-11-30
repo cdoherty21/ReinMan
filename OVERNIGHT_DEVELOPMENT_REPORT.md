@@ -42,3 +42,10 @@ This release improves racing-table imports, corrects several performance summari
 PR #35 merged as `867e1f0807dbe38d68aaf4ac7222822187b73078`. [PR CI](https://github.com/cdoherty21/ReinMan/actions/runs/46350972269) and [main CI](https://github.com/cdoherty21/ReinMan/actions/runs/46351234903) passed. The existing [Cloudflare deployment workflow](https://github.com/cdoherty21/ReinMan/actions/runs/46351467365) deployed Worker version `f1500f3e-b65b-4223-910a-3b8f327adfac`.
 
 Direct production requests confirmed that the app shell points to the newly deployed JavaScript and that the Today payoff handling and Performance learning status appear in the live bundles. The session endpoint confirmed authentication is required, and an unauthenticated Performance API request returned HTTP 401. Authenticated racing data, the production model's readiness, and the refreshed statistics cache remain unverified.
+
+## Follow-up release
+
+Model promotion now reserves fresh race dates for each decision. The learning
+audit reports the number of eligible test races and the minimum required while the
+champion waits for more evidence. The cutoff includes rejected candidates and
+canonical test windows from older releases.

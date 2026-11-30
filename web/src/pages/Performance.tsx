@@ -248,9 +248,14 @@ function Models() {
       {error && <ErrorBox error={error} />}
       {evaluation && <p className="small">
         Latest evaluation {stamp(evaluation.at)} · {evaluation.event === "training_skipped"
-          ? "Insufficient training or validation data" : evaluation.event === "promoted" ? "Candidate promoted" : "Champion retained"}
+          ? readiness?.status === "awaiting_fresh_test"
+            ? "Waiting for fresh test races"
+            : "Insufficient training or validation data"
+          : evaluation.event === "promoted" ? "Candidate promoted" : "Champion retained"}
         {typeof readiness?.race_days === "number" && ` · ${readiness.race_days} usable race days`}
         {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}
+        {typeof readiness?.fresh_test_races === "number" && typeof readiness.fresh_test_required === "number"
+          && ` · ${readiness.fresh_test_races} of ${readiness.fresh_test_required} fresh test races`}
         {typeof readiness?.runner_starts === "number" && ` · ${readiness.runner_starts.toLocaleString()} runner starts`}
       </p>}
       {!data ? (error ? null : <Loading />) : (

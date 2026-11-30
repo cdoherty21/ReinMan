@@ -149,3 +149,24 @@ def test_dead_heat_calibration_uses_one_race_outcome():
     metrics = train.evaluate(FixedModel(), [race])
     assert metrics["ece"] == 0
     assert metrics["brier"] == 0
+
+
+def test_promotion_waits_for_fresh_races_after_a_registered_candidate(db, monkeypatch):
+    from datetime import date, timedelta
+    from types import SimpleNamespace
+
+    start = date(2025, 1, 1)
+    samples = [SimpleNamespace(race_date=(start + timedelta(days=day)).isoformat(), runners=[None] * 3)
+               for day in range(20) for _ in range(30)]
+    monkeypatch.setattr(train, "build_dataset", lambda db, end=None: samples)
+    monkeypatch.setattr(train, "fit_candidate", lambda *_: pytest.fail("The holdout was already evaluated"))
+    db.insert("models", {
+        "model_version": "previous", "kind": "ensemble", "status": "rejected", "artifact": "{}",
+        "train_window": "train 2025-01-01..2025-01-14; valid 2025-01-15..2025-01-17; test 2025-01-18..2025-01-19",
+    })
+
+    result = train.train_and_maybe_promote(db)
+    assert result["status"] == "awaiting_fresh_test"
+    assert result["fresh_test_races"] == 30
+    assert result["fresh_test_required"] == 50
+    assert db.scalar("SELECT COUNT(*) FROM models") == 1

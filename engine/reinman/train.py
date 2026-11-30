@@ -117,6 +117,19 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
                "train_races": len(train), "valid_races": len(valid), "test_races": len(test)}
         log_event(db, None, "training_skipped", msg)
         return msg
+    # Registered candidates consumed their test set even if a later promotion
+    # write failed. The canonical window also covers models from older releases.
+    previous_test_end = db.scalar(
+        "SELECT MAX(substr(train_window, -10)) FROM models "
+        "WHERE kind='ensemble' AND train_window GLOB '*; test ????-??-??..????-??-??'"
+    )
+    fresh_test = [sample for sample in test if previous_test_end is None or sample.race_date > previous_test_end]
+    if len(fresh_test) < min_holdout:
+        msg = {"status": "awaiting_fresh_test", **readiness, "previous_test_end": previous_test_end,
+               "fresh_test_races": len(fresh_test), "fresh_test_required": min_holdout}
+        log_event(db, None, "training_skipped", msg)
+        return msg
+    test = fresh_test
     cand, artifact = fit_candidate(train, valid)
     champ_version, champ_model, _ = champion(db)
     cm = evaluate(cand, test)
