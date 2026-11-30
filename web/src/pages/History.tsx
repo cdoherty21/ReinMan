@@ -84,7 +84,7 @@ function WagerBreakdown({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-export function History() {
+export function History({ embedded = false }: { embedded?: boolean }) {
   const [from, setFrom] = useState(shiftDate(todayET(), -30));
   const [to, setTo] = useState(todayET());
   const [track, setTrack] = useState("");
@@ -97,7 +97,7 @@ export function History() {
     <>
       <div className="page-head">
         <div>
-          <h1>History</h1>
+          <h1>{embedded ? "Race history" : "History"}</h1>
           <p className="muted">Review every locked pick and result. Top Pick P/L uses a flat $2 win bet. Recommended Bets P/L uses the suggested wagers.</p>
         </div>
       </div>
