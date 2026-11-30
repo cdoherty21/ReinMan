@@ -281,8 +281,8 @@ def daily(db: Database) -> dict:
                    if quota.may(db, "background") else deferred("news poll", quota.status(db)))
     formfav = FormFav()
     if formfav.key and quota.may(db, "standard"):
-        for day in (d, _shift(d, 1)):
-            out[f"formfav_{day}"] = job(db, "formfav", enrich_formfav, db, day, formfav)
+        for day in (_shift(d, 1), d):
+            out[f"formfav_{day}"] = job(db, "formfav", lambda day=day: enrich_formfav(db, day, formfav, discover=True))
     for day in (d, _shift(d, 1)):
         out[f"news_events_{day}"] = (job(db, "news_events", news_events.refresh, db, day)
                                      if quota.may(db, "standard") else deferred("news events", quota.status(db)))
