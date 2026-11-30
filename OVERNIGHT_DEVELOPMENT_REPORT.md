@@ -158,3 +158,10 @@ tickets with unavailable payoffs separately from priced hypothetical wagers.
 
 The scheduled performance refresh now reacts when only a wager settles. It
 also detects those settlements after a refresh was deferred by the write budget.
+
+### Source collection health
+
+Settings shows dated, aggregate request and matching counts from the latest
+supplemental data job. Counts include retries and separate unmatched races and
+conflicts from matches. The endpoint validates and returns those count fields
+without returning provider payloads or other job details.

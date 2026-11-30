@@ -12,6 +12,7 @@ test("Account Settings shows checked statuses and sends sealed key replacements"
     if (path === "/api/session") return route.fulfill({ json: { authenticated: true, authRequired: true } });
     if (path === "/api/integrations") return route.fulfill({
       json: { statuses: { formfav: "connected", sportstatsapi: "restricted" },
+        collections: { sportstatsapi: [{ date: "2026-11-29", requests: 2, matched: 3, unmatched: 1, conflicts: 0 }] },
         checkedAt: "2026-11-29T12:00:00Z", rotationEnabled: true },
     });
     if (path === "/api/integrations/public-key")
@@ -34,6 +35,8 @@ test("Account Settings shows checked statuses and sends sealed key replacements"
   const formfav = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "FormFav" }) });
   await expect(formfav.getByText("Connected", { exact: true })).toBeVisible();
   await expect(page.getByText("Plan or access restricted")).toBeVisible();
+  await expect(page.getByRole("article").filter({ has: page.getByRole("heading", { name: "SportStatsAPI" }) }))
+    .toContainText("2 API requests · 3 matched · 1 unmatched · 0 conflicts");
   await formfav.getByRole("button", { name: "Rotate key" }).click();
   await page.getByLabel("New API key").fill("synthetic-api-key");
   await formfav.getByRole("button", { name: "Save key" }).click();

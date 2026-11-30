@@ -30,7 +30,12 @@ def refresh(db, yesterday, today, tomorrow):
     counts, connections = {}, {}
     for provider, days in ((HorseRacingAPI(), (yesterday,)), (APIHorseRacing(), (yesterday,)),
                            (SportStatsAPI(), (today, tomorrow))):
-        counts[provider.name] = [collect_source(db, provider, day) for day in days]
+        reports = []
+        for day in days:
+            remaining = provider.remaining
+            summary = collect_source(db, provider, day)
+            reports.append({"date": day, "requests": remaining - provider.remaining, **summary})
+        counts[provider.name] = reports
         connections[provider.name] = provider.status
     form_query = urlencode({"date": today, "country": "us", "race_code": "gallops",
                             "timezone": "America/New_York"})

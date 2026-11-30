@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { api, useApi } from "../lib";
+import { api, fmtDate, useApi } from "../lib";
 
 const providers = [
   ["formfav", "FormFav"],
@@ -24,6 +24,9 @@ const labels = {
 
 interface Report {
   statuses: Record<Provider, keyof typeof labels>;
+  collections?: Partial<Record<Provider, {
+    date: string | null; requests: number | null; matched: number; unmatched: number; conflicts: number;
+  }[]>>;
   checkedAt: string | null;
   rotationEnabled: boolean;
 }
@@ -81,6 +84,13 @@ export default function Settings() {
           <article className="card" key={id}>
             <h3>{name}</h3>
             <p>{awaiting ? "Awaiting next check" : labels[data?.statuses[id] ?? "unchecked"]}</p>
+            {data?.collections?.[id]?.map((report, i) => (
+              <p className="small muted" key={report.date ?? i}>
+                {report.date ? `${fmtDate(report.date)} · ` : ""}
+                {report.requests !== null ? `${report.requests} API requests · ` : ""}
+                {report.matched} matched · {report.unmatched} unmatched · {report.conflicts} conflicts
+              </p>
+            ))}
             {editing === id ? (
               <form onSubmit={rotate}>
                 <label htmlFor="integration-key">New API key</label>{" "}
