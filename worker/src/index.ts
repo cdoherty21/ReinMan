@@ -227,13 +227,13 @@ const routes: [string, RegExp, Handler][] = [
          WHERE r.race_date = ? AND r.status != 'not_a_race' ORDER BY r.post_time, r.track_id`,
         date,
       );
-      const names = await all<{ race_id: string; program_number: string; horse_name: string }>(
+      const names = await all<{ race_id: string; program_number: string; horse_name: string; horse_id: string | null }>(
         env.DB,
-        `SELECT ru.race_id, ru.program_number, ru.horse_name FROM runners ru JOIN races r ON r.race_id = ru.race_id
+        `SELECT ru.race_id, ru.program_number, ru.horse_name, ru.horse_id FROM runners ru JOIN races r ON r.race_id = ru.race_id
          WHERE r.race_date = ? AND r.status != 'not_a_race'`,
         date,
       );
-      const nm = new Map(names.map((n) => [`${n.race_id}|${n.program_number}`, n.horse_name]));
+      const nm = new Map(names.map((n) => [`${n.race_id}|${n.program_number}`, n]));
       // The bets behind each race's shown (locked, else latest) prediction, with results.
       const bets = await all<{ prediction_id: number; wager_type: string; selection: string; cost: number;
                               status: string | null; payout: number | null }>(
@@ -248,8 +248,9 @@ const routes: [string, RegExp, Handler][] = [
       for (const b of bets) byPred.set(b.prediction_id, [...(byPred.get(b.prediction_id) ?? []), b]);
       for (const r of races as Record<string, unknown>[]) {
         for (const k of ["top1", "top2", "top3", "value_pick", "dark_horse"]) {
-          if (r[k]) r[`${k}_name`] = nm.get(`${r.race_id}|${r[k]}`) ?? null;
+          if (r[k]) r[`${k}_name`] = nm.get(`${r.race_id}|${r[k]}`)?.horse_name ?? null;
         }
+        r.runners = names.filter(n => n.race_id === r.race_id).map(({ program_number, horse_name, horse_id }) => ({ program_number, horse_name, horse_id }));
         r.wagers = byPred.get(r.prediction_id as number) ?? [];
       }
       return json({ date, races });
