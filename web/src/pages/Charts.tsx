@@ -30,7 +30,7 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
   if (data.length < 2) return <p className="muted">The profit/loss chart appears after two days of graded races.</p>;
 
   const narrow = W < 520;
-  const H = narrow ? 220 : 260, L = narrow ? 50 : 60, R = narrow ? 12 : 128, T = 12, B = 26;
+  const H = narrow ? 220 : 260, L = narrow ? 69 : 82, R = narrow ? 12 : 128, T = 12, B = 48;
   const vals = data.flatMap((d) => series.map((s) => Number(d[s.key])));
   let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
   if (hi - lo < 2) { hi += 1; lo -= 1; }
@@ -92,9 +92,11 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
           </g>
         ))}
         {xTicks.map((i, k) => (
-          <text key={i} x={x(i)} y={H - 6} className="axis"
+          <text key={i} x={x(i)} y={H - 27} className="axis"
             textAnchor={k === 0 ? "start" : k === xTicks.length - 1 ? "end" : "middle"}>{fmtDate(data[i].date, true)}</text>
         ))}
+        <text x={(L + W - R) / 2} y={H - 5} textAnchor="middle" className="axis">Race date</text>
+        <text x={12} y={(T + H - B) / 2} textAnchor="middle" transform={`rotate(-90 12 ${(T + H - B) / 2})`} className="axis">Cumulative P/L ($)</text>
         {series.map((s, i) => (
           <g key={s.key}>
             <path d={path(s.key)} fill="none" stroke={SERIES[i].color} strokeWidth="2" strokeDasharray={SERIES[i].dash} strokeLinejoin="round" strokeLinecap="round" />
@@ -130,29 +132,31 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
 export function CalibrationChart({ bins }: { bins: { predicted: number; actual: number; n: number }[] }) {
   const [hover, setHover] = useState<number | null>(null);
   if (!bins.length) return <p className="muted">Calibration appears once predictions are graded.</p>;
-  const S = 260, P = 40;
-  const max = 0.6;
+  const S = 300, P = 60;
+  const max = Math.max(0.6, Math.ceil(Math.max(...bins.map(b => Math.max(b.predicted, b.actual))) * 5) / 5);
   const sx = (v: number) => P + (Math.min(v, max) / max) * (S - P - 10);
   const sy = (v: number) => S - P - (Math.min(v, max) / max) * (S - P - 10);
   return (
     <figure className="chart square">
+      <div className="legend"><span>● Observed results</span><span>– – Perfect calibration</span></div>
       <svg viewBox={`0 0 ${S} ${S}`} role="img" aria-label="Predicted versus actual win rate">
-        {[0, 0.2, 0.4, 0.6].map((t) => (
+        {Array.from({ length: Math.round(max * 5) + 1 }, (_, i) => i / 5).map((t) => (
           <g key={t}>
             <line x1={sx(0)} x2={sx(max)} y1={sy(t)} y2={sy(t)} className="grid" />
-            <text x={P - 6} y={sy(t) + 4} textAnchor="end" className="axis">{t * 100}%</text>
-            <text x={sx(t)} y={S - P + 16} textAnchor="middle" className="axis">{t * 100}%</text>
+            <text x={P - 6} y={sy(t) + 4} textAnchor="end" className="axis">{Math.round(t * 100)}%</text>
+            <text x={sx(t)} y={S - P + 16} textAnchor="middle" className="axis">{Math.round(t * 100)}%</text>
           </g>
         ))}
         <line x1={sx(0)} y1={sy(0)} x2={sx(max)} y2={sy(max)} className="diag" />
         <text x={sx(0.36)} y={sy(0.42)} className="axis" transform={`rotate(-45 ${sx(0.36)} ${sy(0.42)})`}>perfect calibration</text>
         {bins.map((b, i) => (
-          <g key={i} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+          <g key={i} onPointerEnter={() => setHover(i)} onPointerLeave={() => setHover(null)} onPointerDown={() => setHover(i)}>
             <circle cx={sx(b.predicted)} cy={sy(b.actual)} r="14" fill="transparent" />
             <circle cx={sx(b.predicted)} cy={sy(b.actual)} r={Math.max(4, Math.min(9, Math.sqrt(b.n) / 3))} fill="#2a7a4b" stroke="#fbf8f0" strokeWidth="2" />
           </g>
         ))}
-        <text x={S / 2 + 10} y={S - 4} textAnchor="middle" className="axis">Predicted win %</text>
+        <text x={(P + S - 10) / 2} y={S - 12} textAnchor="middle" className="axis">Predicted win rate (%)</text>
+        <text x={12} y={(S - P + 10) / 2} textAnchor="middle" transform={`rotate(-90 12 ${(S - P + 10) / 2})`} className="axis">Actual win rate (%)</text>
       </svg>
       {hover != null && (
         <div className="tooltip static">
