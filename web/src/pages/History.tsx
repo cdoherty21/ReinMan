@@ -127,10 +127,41 @@ function TrackSearch({ tracks, selected, onSelect }: { tracks: TrackOption[]; se
   </div>;
 }
 
+type HorseOption = { horse_id: string; name: string };
+function HorseSearch({ selected, onSelect }: { selected: HorseOption | null; onSelect: (horse: HorseOption | null) => void }) {
+  const id = useId();
+  const [draft, setDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  useEffect(() => { const timer = setTimeout(() => setQuery(draft.trim()), 200); return () => clearTimeout(timer); }, [draft]);
+  const { data, error } = useApi<{ horses: HorseOption[] }>(open && query.length >= 2 && query === draft.trim() ? "/api/history/horses?" + new URLSearchParams({q:query}) : null);
+  const options = open && query === draft.trim() ? data?.horses ?? [] : [];
+  const choose = (horse: HorseOption) => { onSelect(horse); setOpen(false); setDraft(""); setActive(0); };
+  return <div className="track-autocomplete" onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}>
+    <label htmlFor={id}>Horse name</label>
+    <input id={id} type="search" autoComplete="off" placeholder="Search horse name…" role="combobox" aria-autocomplete="list" aria-expanded={open} aria-controls={id+"-list"} aria-activedescendant={open && options[active] ? id+"-"+active : undefined}
+      value={open ? draft : selected?.name || ""}
+      onFocus={() => { setDraft(selected?.name || ""); setActive(0); setOpen(true); }}
+      onChange={e => { setDraft(e.target.value); setActive(0); setOpen(true); if (!e.target.value) onSelect(null); }}
+      onKeyDown={e => {
+        if (e.key === "ArrowDown") { e.preventDefault(); setOpen(true); setActive(i => Math.min(i+1, Math.max(0,options.length-1))); }
+        if (e.key === "ArrowUp") { e.preventDefault(); setActive(i => Math.max(0,i-1)); }
+        if (e.key === "Enter" && open && options[active]) { e.preventDefault(); choose(options[active]); }
+        if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
+      }} />
+    {open && <ul id={id+"-list"} role="listbox" className="track-suggestions">
+      {options.map((horse,i) => <li key={horse.horse_id} id={id+"-"+i} role="option" aria-selected={active===i} onMouseDown={e=>e.preventDefault()} onClick={()=>choose(horse)}>{horse.name}</li>)}
+      {!options.length && <li role="presentation" className="muted">{draft.trim().length < 2 ? "Type at least two characters" : query !== draft.trim() || (!data && !error) ? "Searching…" : error ? "Search unavailable" : "No matching horses"}</li>}
+    </ul>}
+  </div>;
+}
+
 export function History({ embedded = false, initialTrack = "", dimension = "", value = "", scope = "" }: { embedded?: boolean; initialTrack?: string; dimension?: string; value?: string; scope?: string }) {
   const [from, setFrom] = useState(initialTrack || dimension ? "" : shiftDate(todayET(), -30));
   const [to, setTo] = useState(todayET());
   const [track, setTrack] = useState(initialTrack);
+  const [horse, setHorse] = useState<HorseOption | null>(null);
   const { data: directory } = useApi<{ tracks: TrackOption[] }>("/api/tracks");
   const tracks = directory?.tracks ?? [];
   const trackName = (id: string) => tracks.find(t => t.track_id === id)?.name || id;
@@ -138,6 +169,7 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
   const [selected, setSelected] = useState<Row | null>(null);
   const q = new URLSearchParams({ from, to, page: String(page) });
   if (track) q.set("track", track.trim());
+  if (horse) q.set("horse", horse.horse_id);
   if (dimension) { q.set("dimension", dimension); q.set("value", value); q.set("scope", scope); }
   const { data, error } = useApi<{ rows: Row[] }>(`/api/history?${q}`);
   return (
@@ -148,11 +180,14 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
           <p className="muted">Review every locked pick and result. Top Pick P/L uses a flat $2 win bet. Recommended Bets P/L uses the suggested wagers.</p>
         </div>
       </div>
+      {horse && <p className="notice">Races featuring <Link to={"/stables/" + encodeURIComponent(horse.horse_id)}>{horse.name}</Link>. Top pick and wager results still refer to Rein Man’s selections for each race.</p>}
       {dimension && <p className="notice">Filtered by <b>{dimension.replace(/_/g, " ")}: {dimension === "wager_type" ? wagerLabel(value) : value}</b> · {scope === "wagers" ? "Matching settled wagers only" : "Recorded graded selections"} · <Link to="/performance?view=history">Clear breakdown filter</Link></p>}
       <section className="filters">
         <label>From <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} /></label>
         <label>To <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} /></label>
         <TrackSearch tracks={tracks} selected={track} onSelect={id => { setTrack(id); setPage(0); }} />
+        <HorseSearch selected={horse} onSelect={h => { setHorse(h); setPage(0); }} />
+        {horse && <button className="btn ghost" onClick={() => { setHorse(null); setPage(0); }}>All horses</button>}
         {track && <button className="btn ghost" onClick={() => { setTrack(""); setPage(0); }}>All tracks</button>}
       </section>
       {error && <ErrorBox error={error} />}
