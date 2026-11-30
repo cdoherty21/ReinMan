@@ -408,31 +408,49 @@ const routes: [string, RegExp, Handler][] = [
       const from = url.searchParams.get("from") || "0000-00-00";
       const to = url.searchParams.get("to") || "9999-12-31";
       const track = url.searchParams.get("track");
-      const page = Math.max(0, Number(url.searchParams.get("page") || 0));
+      const page = Math.max(0, Math.trunc(Number(url.searchParams.get("page") || 0)) || 0);
+      const dim = url.searchParams.get("dimension");
+      const value = url.searchParams.get("value");
+      const scope = url.searchParams.get("scope");
+      const wagerView = scope === "wagers";
+      const band = (o: string) => `CASE WHEN ${o} IS NULL THEN 'no odds' WHEN ${o} <= 1 THEN 'odds-on' WHEN ${o} <= 2.5 THEN '1-1 to 5-2' WHEN ${o} <= 5 THEN '5-2 to 5-1' WHEN ${o} <= 10 THEN '5-1 to 10-1' WHEN ${o} <= 20 THEN '10-1 to 20-1' ELSE '20-1+' END`;
+      const common: Record<string, string> = {
+        track: "r.track_id", race_class: "COALESCE(r.race_class,r.race_type,'Unknown')",
+        distance: "CASE WHEN COALESCE(r.distance_yards,0)=0 THEN 'unknown' WHEN r.distance_yards<1760 THEN 'sprint (<1 mile)' ELSE 'route (1 mile+)' END",
+        surface: "CASE r.surface WHEN 'D' THEN 'Dirt' WHEN 'T' THEN 'Turf' WHEN 'S' THEN 'Synthetic' ELSE 'Unknown' END",
+        track_condition: "COALESCE(r.track_condition,'Unknown')", weather: "COALESCE(NULLIF(r.weather_desc,''),'Unknown')",
+        confidence: "p.confidence", model_version: "p.model_version",
+        day: "r.race_date", month: "substr(r.race_date,1,7)", year: "substr(r.race_date,1,4)"
+      };
+      const wagerExpr = dim === "wager_type" ? "w.wager_type" : dim === "odds_range"
+        ? `CASE WHEN w.wager_type='WIN' THEN ${band("(SELECT odds_used FROM prediction_runners pr WHERE pr.prediction_id=w.prediction_id AND pr.program_number=w.selection)")} ELSE 'n/a (exotic)' END` : null;
+      const expr = dim === "odds_range" ? band("g.top1_odds") : dim && Object.hasOwn(common, dim) ? common[dim] : null;
+      if (dim && (value === null || (!expr && !(wagerView && wagerExpr)))) return json({error:"Invalid history filter"},400);
+      const wagerFilter = wagerView && dim && wagerExpr ? ` AND (${wagerExpr}) = ?` : "";
+      const raceFilter = dim && !(wagerView && wagerExpr) ? ` AND (${expr}) = ?` : "";
+      const args = [...(wagerFilter ? [value] : []), from, to, track, track, ...(raceFilter ? [value] : []), page * 100];
       const rows = await all(
         env.DB,
-        `SELECT r.race_id, r.race_date, r.track_id, r.race_number, r.post_time, p.top1, p.top2, p.top3, p.value_pick,
+        `WITH scoped_wagers AS (SELECT w.* FROM wagers w ${dim && wagerView ? "JOIN wager_grades settled ON settled.wager_id=w.wager_id" : ""} WHERE 1=1 ${wagerFilter})
+         SELECT r.race_id, r.race_date, r.track_id, r.race_number, r.post_time, p.top1, p.top2, p.top3, p.value_pick,
                 p.confidence, p.decision, p.model_version, p.created_at, l.locked_at,
                 g.top1_finish, g.top2_finish, g.top3_finish, g.winner_rank, g.top1_odds, g.top1_win_payoff, g.status,
                 (SELECT horse_name FROM prediction_runners x WHERE x.prediction_id = p.prediction_id AND x.program_number = p.top1) AS top1_name,
-                (SELECT COALESCE(SUM(w.cost),0) FROM wagers w WHERE w.prediction_id = p.prediction_id) AS wagered,
-                (SELECT COALESCE(SUM(wg.payout),0) FROM wagers w JOIN wager_grades wg ON wg.wager_id = w.wager_id WHERE w.prediction_id = p.prediction_id) AS returned,
-                (SELECT COUNT(*) FROM wagers w LEFT JOIN wager_grades wg ON wg.wager_id = w.wager_id
+                (SELECT COALESCE(SUM(w.cost),0) FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id) AS wagered,
+                (SELECT COALESCE(SUM(wg.payout),0) FROM scoped_wagers w JOIN wager_grades wg ON wg.wager_id = w.wager_id WHERE w.prediction_id = p.prediction_id) AS returned,
+                (SELECT COUNT(*) FROM scoped_wagers w LEFT JOIN wager_grades wg ON wg.wager_id = w.wager_id
                  WHERE w.prediction_id = p.prediction_id AND wg.payout IS NULL) AS pending_wagers,
-                (SELECT COUNT(*) FROM wagers w WHERE w.prediction_id = p.prediction_id) AS wager_count,
-                (SELECT w.wager_type FROM wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_type,
-                (SELECT w.selection FROM wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_selection,
-                (SELECT wg.status FROM wagers w LEFT JOIN wager_grades wg ON wg.wager_id = w.wager_id
+                (SELECT COUNT(*) FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id) AS wager_count,
+                (SELECT w.wager_type FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_type,
+                (SELECT w.selection FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_selection,
+                (SELECT wg.status FROM scoped_wagers w LEFT JOIN wager_grades wg ON wg.wager_id = w.wager_id
                  WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_status
          FROM locks l JOIN races r ON r.race_id = l.race_id JOIN predictions p ON p.prediction_id = l.prediction_id
          LEFT JOIN grades g ON g.race_id = l.race_id
-         WHERE r.race_date BETWEEN ? AND ? AND (? IS NULL OR r.track_id = ?)
+         WHERE r.race_date BETWEEN ? AND ? AND (? IS NULL OR r.track_id = ?) ${raceFilter}
+         ${dim ? (wagerView ? "AND EXISTS (SELECT 1 FROM scoped_wagers w WHERE w.prediction_id=p.prediction_id)" : "AND g.race_id IS NOT NULL") : ""}
          ORDER BY r.post_time DESC LIMIT 100 OFFSET ?`,
-        from,
-        to,
-        track,
-        track,
-        page * 100,
+        ...args,
       );
       return json({ rows, page });
     },
