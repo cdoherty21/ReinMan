@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { fmtDate, money, pct } from "../lib";
 
 // Series colors validated for the cream chart surface (#fbf8f0); the pair sits in the
@@ -13,11 +13,23 @@ type Pt = { date: string; [k: string]: number | string };
 const DAY = 86_400_000;
 const dayNum = (d: string) => Date.parse(`${d}T00:00:00Z`) / DAY;
 
+function inspectPoint(event: KeyboardEvent<SVGSVGElement>, current: number | null, count: number,
+                      select: (point: number | null) => void) {
+  if (event.key === "Escape") select(null);
+  else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    event.preventDefault();
+    const forward = event.key === "ArrowRight";
+    const adjacent = current === null ? (forward ? 0 : count - 1) : current + (forward ? 1 : -1);
+    select(Math.max(0, Math.min(count - 1, adjacent)));
+  }
+}
+
 // Rendered at the figure's real pixel width (not a scaled viewBox) so text keeps the same
 // size on a phone and a wide screen. Points sit on a calendar axis, so a dark day shows as
 // a gap rather than being squeezed out.
 export function PLChart({ data, series }: { data: Pt[]; series: { key: string; label: string; short: string }[] }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const [point, setHover] = useState<number | null>(null);
+  const hover = point !== null && point < data.length ? point : null;
   const [W, setW] = useState(720);
   const ref = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -81,7 +93,10 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
             {s.label}{narrow && <b className="legend-val">{money(Number(last[s.key]))}</b>}</span>
         ))}
       </div>
-      <svg width={W} height={H} role="img" aria-label="Cumulative profit and loss by race date" style={{ touchAction: "pan-y" }}
+      <svg width={W} height={H} role="img" tabIndex={0}
+        aria-label="Cumulative profit and loss by race date. Use left and right arrows to inspect dates."
+        style={{ touchAction: "pan-y" }} onBlur={() => setHover(null)}
+        onKeyDown={event => inspectPoint(event, hover, data.length, setHover)}
         onPointerLeave={() => setHover(null)}
         onPointerDown={(e) => pick(e.clientX, e.currentTarget)}
         onPointerMove={(e) => pick(e.clientX, e.currentTarget)}>
@@ -120,7 +135,7 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
         )}
       </svg>
       {hover != null && (
-        <div className="tooltip side" style={tip}>
+        <div className="tooltip side" role="status" style={tip}>
           <b>{fmtDate(data[hover].date)}</b>
           {series.map((s) => <div key={s.key}>{s.label}: {money(Number(data[hover][s.key]))}</div>)}
         </div>
@@ -130,7 +145,8 @@ export function PLChart({ data, series }: { data: Pt[]; series: { key: string; l
 }
 
 export function CalibrationChart({ bins }: { bins: { predicted: number; actual: number; n: number }[] }) {
-  const [hover, setHover] = useState<number | null>(null);
+  const [point, setHover] = useState<number | null>(null);
+  const hover = point !== null && point < bins.length ? point : null;
   if (!bins.length) return <p className="muted">Calibration appears once predictions are graded.</p>;
   const S = 300, P = 60;
   const max = Math.max(0.6, Math.ceil(Math.max(...bins.map(b => Math.max(b.predicted, b.actual))) * 5) / 5);
@@ -139,7 +155,10 @@ export function CalibrationChart({ bins }: { bins: { predicted: number; actual: 
   return (
     <figure className="chart square">
       <div className="legend"><span>● Observed results</span><span>– – Perfect calibration</span></div>
-      <svg viewBox={`0 0 ${S} ${S}`} role="img" aria-label="Predicted versus actual win rate">
+      <svg viewBox={`0 0 ${S} ${S}`} role="img" tabIndex={0}
+        aria-label="Predicted versus actual win rate. Use left and right arrows to inspect probability groups."
+        onBlur={() => setHover(null)}
+        onKeyDown={event => inspectPoint(event, hover, bins.length, setHover)}>
         {Array.from({ length: Math.round(max * 5) + 1 }, (_, i) => i / 5).map((t) => (
           <g key={t}>
             <line x1={sx(0)} x2={sx(max)} y1={sy(t)} y2={sy(t)} className="grid" />
@@ -159,7 +178,7 @@ export function CalibrationChart({ bins }: { bins: { predicted: number; actual: 
         <text x={12} y={(S - P + 10) / 2} textAnchor="middle" transform={`rotate(-90 12 ${(S - P + 10) / 2})`} className="axis">Actual win rate (%)</text>
       </svg>
       {hover != null && (
-        <div className="tooltip static">
+        <div className="tooltip static" role="status">
           Predicted {pct(bins[hover].predicted)} · Actual {pct(bins[hover].actual)} · {bins[hover].n} runners
         </div>
       )}

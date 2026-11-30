@@ -117,3 +117,16 @@ outperforms the incumbent on at least 100 fresh test races over three race dates
 Restoration requires a material paired log-loss improvement and comparable
 calibration. Both promotion and rollback preserve model artifacts and record
 an audit event.
+
+### Keyboard chart inspection
+
+The profit/loss and calibration charts support keyboard inspection of each
+date or probability group, with an announced tooltip. A shorter data series
+can replace the active view without leaving a tooltip on an out-of-range point.
+
+### Document inspection logs
+
+GitHub reports this repository as public. The manually dispatched inspection
+workflow can print uploaded filenames and raw extracted text. It now runs only
+when GitHub reports a private repository. The authenticated document library
+continues to serve original uploads.
