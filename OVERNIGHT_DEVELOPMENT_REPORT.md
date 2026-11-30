@@ -74,3 +74,10 @@ excludes those tickets from hypothetical financial totals.
 The market and uniform log-loss benchmarks now use the live field after
 scratches and count all winning runners for dead heats. This puts the benchmark
 and model log-loss on the same outcome.
+
+### Supplemental collection recovery
+
+Supplemental feeds get one bounded retry on a transient server or connection
+failure, within the existing request budget. A rate limit or access rejection
+stops further requests to that provider for the current run. APIHorseRacing
+continues through the card when a listed race detail has been withdrawn.
