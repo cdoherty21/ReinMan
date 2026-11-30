@@ -192,3 +192,18 @@ def test_rollback_requires_a_sufficient_fresh_sample_and_improvement(db, monkeyp
     assert train.evaluate_rollback(db, "current", current_metrics, samples) == registry.BASELINE_VERSION
     assert db.scalar("SELECT model_version FROM models WHERE status='champion'") == registry.BASELINE_VERSION
     assert db.scalar("SELECT event FROM model_events ORDER BY id DESC LIMIT 1") == "rolled_back"
+
+
+def test_data_coverage_distinguishes_partial_and_missing_runner_evidence():
+    from reinman.features import data_coverage
+
+    fields = np.full((4, len(FEATURES)), np.nan)
+    fields[:2, FEATURES.index("has_ml")] = 1
+    fields[0, FEATURES.index("h_no_history")] = 0
+    fields[1:, FEATURES.index("h_no_history")] = 1
+    fields[1, FEATURES.index("beyer_latest")] = 80
+    coverage = data_coverage(fields)
+    assert coverage["morning_line"] == 2
+    assert coverage["horse_history"] == 1
+    assert coverage["speed_figures"] == 1
+    assert coverage["jockey_trainer"] == 0

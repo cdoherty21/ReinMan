@@ -11,7 +11,7 @@ import numpy as np
 from .config import POLICY
 from . import news, news_events
 from .db import Database
-from .features import build_history, data_availability, featurize_race, projected_pace
+from .features import build_history, data_coverage, featurize_race, projected_pace
 from .models import Ensemble
 from .probability import DEFAULT_LAMBDAS, summarize
 from .registry import champion
@@ -89,9 +89,9 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
         relevant_news.append([(item["title"], item["url"]) for item in matched])
         for item in matched:
             factors[i].append(f"• related headline ({item['source']}, {us_date(item['published_at'])}): {item['title']} — {item['url']}")
-    avail = data_availability(X)
-    completeness = float(np.mean([avail["morning_line"], avail["horse_history"], avail["jockey_trainer"],
-                                  avail["pedigree"], avail["speed_figures"] or avail["horse_history"]]))
+    coverage = data_coverage(X)
+    confidence_groups = ("morning_line", "horse_history", "jockey_trainer", "pedigree", "speed_figures")
+    completeness = sum(coverage[group] for group in confidence_groups) / (len(confidence_groups) * len(live))
     offered = None
     if race.get("pools"):
         try:
@@ -133,13 +133,14 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
             "market_prob": float(q[i]) if q is not None else None,
             "ev_win": float(p[i] * (odds[i] + 1) - 1) if np.isfinite(odds[i]) else None,
             "uncertainty": float(unc[i]) if unc is not None else None, "factors": factors[i]})
-    unavailable = [k for k, v in avail.items() if not v]
+    unavailable = [group for group, count in coverage.items() if not count]
     pace = projected_pace(X)
     # Everything the analysis rests on except the tote's minute-to-minute numbers: the
     # card, the people, the news, the profiles. Odds-driven change is judged on the
     # output instead (``material_change``), so a tick in the pools does not store a copy.
     inputs_hash = stable_hash({"m": model_version, "progs": progs, "odds_sources": odds_src,
-                               "card": [(r.get("post_position"), r.get("jockey_id"), r.get("trainer_id"),
+                               "card": [(r["horse_id"], r["horse_name"], r.get("post_position"),
+                                         r.get("jockey_id"), r.get("trainer_id"),
                                          r.get("weight"), r.get("equipment"), r.get("medication"))
                                         for r in live],
                                "cond": race.get("track_condition"), "surface": race.get("surface"),
@@ -149,7 +150,7 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
                                "events": [(e["program_number"], e["kind"], e["url"], e["confirmed"]) for e in events]})
     return {"race": race, "selection": sel, "runners": runner_rows, "wagers": wagers, "p": p, "q": q,
             "progs": progs, "pace": pace, "inputs_hash": inputs_hash,
-            "data_notes": {"unavailable": unavailable, "odds_basis": "live" if market is live_odds else
+            "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage}, "odds_basis": "live" if market is live_odds else
                            "morning_line" if market is not None else "none",
                            "odds_as_of": odds_as_of, "watch": watch,
                            "news_events": news_events.as_notes(events)}}
@@ -205,6 +206,9 @@ def material_change(a: dict, last: dict | None, now: str | None = None, prob_ste
         notes = {}
     if notes.get("odds_basis") != a["data_notes"].get("odds_basis"):
         return "odds_basis"
+    if (notes.get("coverage") != a["data_notes"].get("coverage")
+            or set(notes.get("unavailable") or ()) != set(a["data_notes"].get("unavailable") or ())):
+        return "data_availability"
     if {w["selection"] for w in notes.get("watch") or []} != {w["selection"] for w in a["data_notes"].get("watch") or []}:
         return "watch"
     probs = {r["program_number"]: r["win_prob"] for r in a["runners"]}
