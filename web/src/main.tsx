@@ -140,6 +140,11 @@ function Reset() {
   );
 }
 
+function Settings() {
+  const providers = [["FormFav", "FORMFAV_API_KEY"], ["HorseRacingAPI.org", "HORSERACINGAPI_KEY"], ["APIHorseRacing.com", "APIHORSERACING_KEY"], ["SportStatsAPI", "SPORTSTATS_API_KEY"], ["PuntersEdge", "PUNTERSEDGE_API_KEY"], ["Firecrawl", "FIRECRAWL_API_KEY"]];
+  return <section><h1>Settings</h1><h2>Integrations</h2><p className="muted">Manage credentials securely in GitHub Actions. Keys are never displayed in Rein Man.</p>{providers.map(([name, key]) => <article key={key} style={{border:"1px solid currentColor",borderRadius:10,padding:16,marginBottom:12}}><h3>{name}</h3><p className="muted">○ Connection not verified here</p><p><code>{key}</code></p><a href="https://github.com/cdoherty21/ReinMan/settings/secrets/actions" target="_blank" rel="noopener noreferrer">Manage or rotate key ↗</a></article>)}</section>;
+}
+
 function Shell({ authRequired }: { authRequired: boolean }) {
   const loc = useLocation();
   const path = loc.split("?")[0];
@@ -153,6 +158,7 @@ function Shell({ authRequired }: { authRequired: boolean }) {
   else if (path.startsWith("/performance")) page = <Performance history={new URLSearchParams(loc.split("?")[1] || "").get("view") === "history"} historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} dimension={new URLSearchParams(loc.split("?")[1] || "").get("dimension") || ""} value={new URLSearchParams(loc.split("?")[1] || "").get("value") || ""} scope={new URLSearchParams(loc.split("?")[1] || "").get("scope") || ""} />;
   else if (path.startsWith("/history")) page = <Performance history historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} dimension={new URLSearchParams(loc.split("?")[1] || "").get("dimension") || ""} value={new URLSearchParams(loc.split("?")[1] || "").get("value") || ""} scope={new URLSearchParams(loc.split("?")[1] || "").get("scope") || ""} />;
   else if (path.startsWith("/documents")) page = <Documents />;
+  else if (path === "/settings" && authRequired) page = <Settings />;
   else page = <Today />;
   const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to) || (to === "/performance" && path.startsWith("/history")) || (to === "/cards" && !!raceMatch));
   return (
@@ -175,15 +181,7 @@ function Shell({ authRequired }: { authRequired: boolean }) {
               {label}
             </Link>
           ))}
-          {authRequired && <button
-            className="logout"
-            onClick={async () => {
-              await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {});
-              window.dispatchEvent(new Event("reinman:logout"));
-            }}
-          >
-            Sign out
-          </button>}
+          {authRequired && <details className="account-menu" onClick={e => e.stopPropagation()}><summary aria-label="Account menu">Account ▾</summary><div className="account-options"><Link to="/settings" className="account-setting">Settings</Link><button className="logout" onClick={async () => { await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {}); window.dispatchEvent(new Event("reinman:logout")); }}>Sign out</button></div></details>}
         </nav>
       </header>
       <main className="page" id="main" tabIndex={-1}><Suspense fallback={<Loading />}>{page}</Suspense></main>
