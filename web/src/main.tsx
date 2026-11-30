@@ -150,8 +150,8 @@ function Shell({ authRequired }: { authRequired: boolean }) {
   else if (path === "/stables" || path.startsWith("/stables/")) page = <Stables id={path.startsWith("/stables/") ? decodeURIComponent(path.slice(9)) : undefined} />;
   else if (path.startsWith("/cards")) page = <RaceCards />;
   else if (path.startsWith("/opportunities")) page = <Opportunities />;
-  else if (path.startsWith("/performance")) page = <Performance history={new URLSearchParams(loc.split("?")[1] || "").get("view") === "history"} historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} />;
-  else if (path.startsWith("/history")) page = <Performance history historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} />;
+  else if (path.startsWith("/performance")) page = <Performance history={new URLSearchParams(loc.split("?")[1] || "").get("view") === "history"} historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} dimension={new URLSearchParams(loc.split("?")[1] || "").get("dimension") || ""} value={new URLSearchParams(loc.split("?")[1] || "").get("value") || ""} scope={new URLSearchParams(loc.split("?")[1] || "").get("scope") || ""} />;
+  else if (path.startsWith("/history")) page = <Performance history historyTrack={new URLSearchParams(loc.split("?")[1] || "").get("track") || ""} dimension={new URLSearchParams(loc.split("?")[1] || "").get("dimension") || ""} value={new URLSearchParams(loc.split("?")[1] || "").get("value") || ""} scope={new URLSearchParams(loc.split("?")[1] || "").get("scope") || ""} />;
   else if (path.startsWith("/documents")) page = <Documents />;
   else page = <Today />;
   const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to) || (to === "/performance" && path.startsWith("/history")) || (to === "/cards" && !!raceMatch));
