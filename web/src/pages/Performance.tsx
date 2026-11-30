@@ -8,7 +8,7 @@ import { CalibrationChart, PLChart } from "./Charts";
 type PickM = {
   races: number; graded: number; no_contest: number; top1_scratched: number; wins: number; win_pct: number | null;
   place_pct: number | null; show_pct: number | null; winner_in_top3_pct: number | null; flat_win_wagered: number;
-  flat_win_returned: number; flat_win_net: number; flat_win_roi: number | null; avg_odds: number | null;
+  flat_win_unpriced?: number; flat_win_returned: number; flat_win_net: number; flat_win_roi: number | null; avg_odds: number | null;
   log_loss: number | null; brier: number | null;
 };
 type WagerM = {
@@ -83,7 +83,7 @@ function PerformanceOverview() {
             <div className="tile"><span>Hypothetical ROI</span><b className={(s.wagers.roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.wagers.roi)}</b><small>{s.wagers.wagers} wagers · net {money(s.wagers.net)}</small></div>
             <div className="tile"><span>Wagered / returned</span><b>{money(s.wagers.wagered)}</b><small>returned {money(s.wagers.returned)}</small></div>
             <div className="tile"><span>Max drawdown</span><b>{money(s.wagers.max_drawdown)}</b><small>Longest losing streak {s.wagers.longest_losing_streak}</small></div>
-            <div className="tile"><span>Top pick, $2 flat win</span><b className={(s.picks.flat_win_roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.picks.flat_win_roi)}</b><small>avg odds {s.picks.avg_odds != null ? `${s.picks.avg_odds.toFixed(1)}-1` : "—"}</small></div>
+            <div className="tile"><span>Top pick, $2 flat win</span><b className={(s.picks.flat_win_roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.picks.flat_win_roi)}</b><small>avg odds {s.picks.avg_odds != null ? `${s.picks.avg_odds.toFixed(1)}-1` : "—"}{s.picks.flat_win_unpriced ? ` · ${s.picks.flat_win_unpriced} wins awaiting payoff data` : ""}</small></div>
           </section>
 
           <section className="card">
@@ -233,7 +233,9 @@ type Model = { model_version: string; created_at: string; kind: string; status: 
 function Models() {
   const { data, error } = useApi<{ models: Model[]; events: { id: number; at: string; model_version: string | null; event: string; details: Record<string, unknown> }[]; backtests: { id: number; at: string; test_window: string; metrics: { races: number; mean: Record<string, number | null>; bets: Record<string, { n: number; roi: number | null }> } }[] }>("/api/models");
   const status = useApi<{ jobs: { id: number; job: string; started_at: string; status: string; details: string | null }[]; counts: Record<string, number | string | null>; champion: { model_version: string } | null }>("/api/status");
-  if (error) return null;
+  const evaluation = data?.events.find((event) =>
+    ["training_skipped", "promoted", "rejected"].includes(event.event));
+  const readiness = evaluation?.details;
   return (
     <section className="card">
       <h2>Model Learning &amp; Audit</h2>
@@ -243,7 +245,15 @@ function Models() {
           {" "}{String(status.data.counts.predictions)} snapshots · {String(status.data.counts.locks)} locked · {String(status.data.counts.grades)} graded
         </p>
       )}
-      {!data ? <Loading /> : (
+      {error && <ErrorBox error={error} />}
+      {evaluation && <p className="small">
+        Latest evaluation {stamp(evaluation.at)} · {evaluation.event === "training_skipped"
+          ? "Insufficient training or validation data" : evaluation.event === "promoted" ? "Candidate promoted" : "Champion retained"}
+        {typeof readiness?.race_days === "number" && ` · ${readiness.race_days} usable race days`}
+        {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}
+        {typeof readiness?.runner_starts === "number" && ` · ${readiness.runner_starts.toLocaleString()} runner starts`}
+      </p>}
+      {!data ? (error ? null : <Loading />) : (
         <>
           <div className="table-wrap"><table className="data compact">
             <thead><tr><th>Version</th><th>Kind</th><th>Status</th><th className="hide-sm">Window</th><th className="num">Test log-loss</th><th className="num">vs champion</th></tr></thead>

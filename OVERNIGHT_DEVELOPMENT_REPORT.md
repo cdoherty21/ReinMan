@@ -1,0 +1,40 @@
+# Rein Man overnight development report
+
+## Summary
+
+This release improves racing-table imports, corrects several performance summaries, and makes the latest model evaluation visible in the application. The green-and-gold styling, branding, and existing D1 schema are preserved.
+
+## Changes
+
+| Area | Implemented |
+| --- | --- |
+| Importer | Overlapping labeled table rows for the same race and program number now retain complementary fields. Conflicting runner fields remain unknown. Conflicting horse names still cause the race table to be skipped. Conflicting race-level values remain unknown even when the conflicting values occur on duplicate rows. |
+| Performance | Winners with missing official win payoffs remain in the accuracy metrics and are excluded from the hypothetical flat-win ROI and cumulative P/L calculations. The overview surfaces the unpriced count. The morning-line favorite benchmark requires complete morning-line coverage and uses the eligible race count. No-contest races are excluded from the calibration chart. |
+| Model evaluation | Training calibration apportions one outcome across dead-heat winners. Model audit events record usable race days, usable races, and runner starts. The Performance page summarizes the latest promotion, rejection, or insufficient-data decision. |
+| Today | Settled plays display break-even and unavailable-payoff states explicitly. |
+| Database and security | The change uses the existing schema and model audit events. It adds no migration, dependency, integration, or write path. Existing Settings integration key rotation passed a browser test with fixture credentials. |
+
+## Verification
+
+- TypeScript type checking passed for web and Worker code. The repository has no dedicated lint script. Git's whitespace check passed.
+- Vitest passed 26 tests. The production build succeeded. Vite warned about the existing browser compatibility shim and a large lazy-loaded sodium chunk.
+- Playwright passed six scenarios locally. Coverage included model readiness at 390 px and 1280 px, the Stables directory and profile at 390 px, 768 px, and 1280 px, and Settings navigation and key rotation. The browser scenarios used API fixtures.
+- The focused Python run passed 22 tests, including regression cases for overlapping imports, unavailable win payoffs, and dead-heat calibration. SQLite migrations ran through the engine test fixtures.
+- npm audit reported zero known vulnerabilities in the installed npm dependency tree. No production performance benchmark was taken.
+
+## Production evidence and remaining work
+
+- The existing readiness threshold is ten distinct usable race dates plus adequate chronological training, validation, and test samples. Actual production sample counts and the active model require authenticated evidence.
+- GitHub recorded successful recent daily, learning, documents, next-day, and free past-performance jobs. The November 29 daily run reported 41 newly official results for that date, 27 graded predictions, 21 graded wagers, and 15,502 rows written. Provider-wide coverage and model improvement require separate evidence.
+- The existing production session endpoint confirmed that authentication is required.
+- This pass did not implement broader coverage across all pages and source formats, automatic rollback, a fresh holdout policy across repeated evaluations, verified cross-source horse identity reconciliation, recoverable import history, source health and backfill automation, a Today layout redesign, or expanded Stables intelligence. Repeated evaluations against overlapping holdouts and ambiguous identity resolution remain priorities.
+- Historical pick and wager grades are preserved. Performance cache updates require the regular statistics refresh. Grades with unavailable payoffs may need an explicit reconciliation policy if the payouts are published later.
+
+## Change history
+
+- `34f0d79` reconciles overlapping table rows.
+- `8b43901` corrects performance metrics and surfaces readiness.
+- `ab1ef8f` covers dead heats and responsive learning status.
+- Pull request [#35](https://github.com/cdoherty21/ReinMan/pull/35) contains the implementation.
+
+The release is staged in PR #35. GitHub Actions is the release gate. Production deploys from `main` after successful main-branch CI.

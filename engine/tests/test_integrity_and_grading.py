@@ -215,3 +215,14 @@ def test_grade_all_skips_races_without_results(db, monkeypatch):
         raise AssertionError("RaceResult built for a race with no result")
     monkeypatch.setattr(grading, "RaceResult", boom)
     assert grading.grade_all(db) == {"predictions_graded": 0, "wagers_graded": 0}
+
+
+def test_missing_winning_payoff_counts_toward_accuracy_but_not_roi():
+    winner = {"status": "graded", "top1_finish": 1, "top1_win_payoff": None,
+              "log_loss": None, "brier": None, "top1_odds": None, "winner_rank": 1}
+    loser = {**winner, "top1_finish": 4, "winner_rank": 2}
+    stats = performance.pick_metrics([winner, loser])
+    assert stats["win_pct"] == 0.5
+    assert stats["flat_win_unpriced"] == 1
+    assert stats["flat_win_wagered"] == 2
+    assert stats["flat_win_net"] == -2

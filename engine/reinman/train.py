@@ -43,7 +43,7 @@ def evaluate(model, samples: list[RaceSample]) -> dict:
         lls.append(-math.log(max(float((p * win).sum() / win.sum()), 1e-12)))
         briers.append(float(((p - win / win.sum()) ** 2).sum()))
         hits += int(win[int(np.argmax(p))] == 1)
-        for pi, wi in zip(p, win):
+        for pi, wi in zip(p, win / win.sum()):
             b = min(9, int(pi * 10))
             ece_acc[b] += (pi, wi, 1)
     n = len(lls)
@@ -104,14 +104,16 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     min_holdout = min(POLICY.min_valid_races, 50)
     required = max(math.ceil(min_train / 0.70), math.ceil(min_holdout / 0.15))
     days = len({s.race_date for s in samples})
+    readiness = {"races": len(samples), "required": required, "race_days": days,
+                 "race_days_required": MIN_RACE_DAYS,
+                 "runner_starts": sum(len(s.runners) for s in samples)}
     if len(samples) < required or days < MIN_RACE_DAYS:
-        msg = {"status": "insufficient_data", "races": len(samples), "required": required,
-               "race_days": days, "race_days_required": MIN_RACE_DAYS}
+        msg = {"status": "insufficient_data", **readiness}
         log_event(db, None, "training_skipped", msg)
         return msg
     train, valid, test = split(samples)
     if len(train) < min_train or min(len(valid), len(test)) < min_holdout:
-        msg = {"status": "insufficient_data", "races": len(samples), "required": required,
+        msg = {"status": "insufficient_data", **readiness,
                "train_races": len(train), "valid_races": len(valid), "test_races": len(test)}
         log_event(db, None, "training_skipped", msg)
         return msg
@@ -131,7 +133,7 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
                    feature_importance=_importance(cand), learning_stage="regularized_logit" if cand.gbm is None else "ensemble")
     version = new_version("ensemble")
     register(db, version, "ensemble", artifact, metrics, window)
-    evidence = {"ll_diff": diff, "ci": [lo, hi], "ece_candidate": cm["ece"], "ece_champion": hm["ece"],
+    evidence = {**readiness, "ll_diff": diff, "ci": [lo, hi], "ece_candidate": cm["ece"], "ece_champion": hm["ece"],
                 "test_races": len(test)}
     if hi < 0 and cm["ece"] <= hm["ece"] + 0.01:
         promote(db, version, evidence)

@@ -133,3 +133,19 @@ def test_early_candidate_learns_without_tree_model():
     assert model.gbm is None
     restored = load_model(artifact)
     assert train.evaluate(restored, samples[200:])["top_pick_win_pct"] > 0.9
+
+
+def test_dead_heat_calibration_uses_one_race_outcome():
+    from types import SimpleNamespace
+
+    class FixedModel:
+        def predict(self, features, odds):
+            return np.array([0.5, 0.5]), None
+
+    race = SimpleNamespace(
+        X=np.zeros((2, 1)), finish=np.array([1, 1]),
+        runners=[{"ml_odds": None}, {"ml_odds": None}],
+    )
+    metrics = train.evaluate(FixedModel(), [race])
+    assert metrics["ece"] == 0
+    assert metrics["brier"] == 0
