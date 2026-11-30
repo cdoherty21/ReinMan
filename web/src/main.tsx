@@ -11,7 +11,6 @@ const RaceCards = lazy(() => import("./pages/RaceCards").then((m) => ({ default:
 const Race = lazy(() => import("./pages/Race").then((m) => ({ default: m.Race })));
 const Opportunities = lazy(() => import("./pages/Opportunities").then((m) => ({ default: m.Opportunities })));
 const Performance = lazy(() => import("./pages/Performance").then((m) => ({ default: m.Performance })));
-const History = lazy(() => import("./pages/History").then((m) => ({ default: m.History })));
 const Documents = lazy(() => import("./pages/Documents").then((m) => ({ default: m.Documents })));
 
 const Stables = lazy(() => import("./pages/Stables").then(m => ({ default: m.Stables })));
@@ -21,7 +20,6 @@ const NAV = [
   ["/cards", "Race Cards"],
   ["/opportunities", "Value"],
   ["/performance", "Performance"],
-  ["/history", "History"],
   ["/stables", "The Stables"],
   ["/documents", "Documents"],
 ] as const;
@@ -152,11 +150,11 @@ function Shell({ authRequired }: { authRequired: boolean }) {
   else if (path === "/stables" || path.startsWith("/stables/")) page = <Stables id={path.startsWith("/stables/") ? decodeURIComponent(path.slice(9)) : undefined} />;
   else if (path.startsWith("/cards")) page = <RaceCards />;
   else if (path.startsWith("/opportunities")) page = <Opportunities />;
-  else if (path.startsWith("/performance")) page = <Performance />;
-  else if (path.startsWith("/history")) page = <History />;
+  else if (path.startsWith("/performance")) page = <Performance history={new URLSearchParams(loc.split("?")[1] || "").get("view") === "history"} />;
+  else if (path.startsWith("/history")) page = <Performance history />;
   else if (path.startsWith("/documents")) page = <Documents />;
   else page = <Today />;
-  const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to) || (to === "/cards" && !!raceMatch));
+  const active = (to: string) => (to === "/" ? path === "/" : path.startsWith(to) || (to === "/performance" && path.startsWith("/history")) || (to === "/cards" && !!raceMatch));
   return (
     <>
       <a className="skip-link" href="#main">Skip to main content</a>
