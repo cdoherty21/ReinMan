@@ -19,9 +19,9 @@ import numpy as np
 from .config import POLICY
 from .db import Database
 from .features import RaceSample, build_dataset
-from .models import Ensemble, ExplodedLogit, GBMScorer
+from .models import Ensemble, ExplodedLogit, GBMScorer, load_model
 from .probability import DEFAULT_LAMBDAS, fit_lambdas
-from .registry import champion, log_event, new_version, promote, register, reject
+from .registry import champion, log_event, new_version, promote, register, reject, roll_back
 
 log = logging.getLogger("reinman.train")
 
@@ -95,6 +95,9 @@ def fit_candidate(train: list[RaceSample], valid: list[RaceSample]) -> tuple[Ens
     return ens, artifact
 
 
+MIN_ROLLBACK_RACES = 100
+MIN_ROLLBACK_DAYS = 3
+MIN_ROLLBACK_LOG_LOSS_GAIN = 0.01
 MIN_RACE_DAYS = 10  # spread over enough days that the test set is not one afternoon
 
 
@@ -149,12 +152,43 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     evidence = {**readiness, "ll_diff": diff, "ci": [lo, hi], "ece_candidate": cm["ece"], "ece_champion": hm["ece"],
                 "test_races": len(test)}
     if hi < 0 and cm["ece"] <= hm["ece"] + 0.01:
-        promote(db, version, evidence)
-        status = "promoted"
+        if promote(db, version, evidence, expected_champion=champ_version):
+            status = "promoted"
+        else:
+            status = "promotion_deferred"
+            log_event(db, version, status, {**evidence, "expected_champion": champ_version})
     else:
         reject(db, version, evidence)
         status = "rejected"
+        restored = evaluate_rollback(db, champ_version, hm, test)
+        if restored:
+            return {"status": "rolled_back", "version": version, "restored_version": restored, **evidence}
     return {"status": status, "version": version, **evidence}
+
+
+def evaluate_rollback(db: Database, current: str, current_metrics: dict, test: list[RaceSample]) -> str | None:
+    """Compare the last retired champion on the fresh holdout after candidate rejection."""
+    if len(test) < MIN_ROLLBACK_RACES or len({sample.race_date for sample in test}) < MIN_ROLLBACK_DAYS:
+        return None
+    previous = db.one(
+        """SELECT m.model_version, m.artifact FROM model_events e
+           JOIN models m ON m.model_version=e.model_version
+           WHERE e.event='retired' AND m.status='retired'
+             AND json_extract(e.details, '$.replaced_by')=?
+           ORDER BY e.id DESC LIMIT 1""",
+        [current],
+    )
+    if previous is None:
+        return None
+    restored = evaluate(load_model(previous["artifact"]), test)
+    diff, lo, hi = paired_bootstrap(restored["per_race_ll"], current_metrics["per_race_ll"])
+    if hi >= -MIN_ROLLBACK_LOG_LOSS_GAIN or restored["ece"] > current_metrics["ece"] + 0.01:
+        return None
+    evidence = {"replaced_version": current, "ll_diff": diff, "ci": [lo, hi],
+                "ece_restored": restored["ece"], "ece_champion": current_metrics["ece"],
+                "test_races": len(test), "first_test_date": test[0].race_date, "last_test_date": test[-1].race_date}
+    restored_version = previous["model_version"]
+    return restored_version if roll_back(db, restored_version, evidence, current) else None
 
 
 def _importance(ens: Ensemble) -> dict:

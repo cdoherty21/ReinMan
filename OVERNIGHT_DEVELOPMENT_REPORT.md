@@ -107,3 +107,13 @@ queued document and applies the same write-budget rules.
 The Performance overview now uses the same keyboard-accessible racetrack
 search as Race History. Wager history and its breakdown label unavailable
 payoffs explicitly instead of displaying the stored placeholder as a return.
+
+### Model promotion and rollback safety
+
+Promotion is a guarded database update that activates the candidate and retires
+the incumbent together. A stale or repeated request leaves the registry unchanged.
+After a rejected candidate, the previous champion can be restored if it
+outperforms the incumbent on at least 100 fresh test races over three race dates.
+Restoration requires a material paired log-loss improvement and comparable
+calibration. Both promotion and rollback preserve model artifacts and record
+an audit event.
