@@ -84,27 +84,28 @@ function WagerBreakdown({ row, onClose }: { row: Row; onClose: () => void }) {
   );
 }
 
-export function History({ embedded = false }: { embedded?: boolean }) {
-  const [from, setFrom] = useState(shiftDate(todayET(), -30));
+export function History({ embedded = false, initialTrack = "" }: { embedded?: boolean; initialTrack?: string }) {
+  const [from, setFrom] = useState(initialTrack ? "" : shiftDate(todayET(), -30));
   const [to, setTo] = useState(todayET());
-  const [track, setTrack] = useState("");
+  const [track, setTrack] = useState(initialTrack);
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<Row | null>(null);
   const q = new URLSearchParams({ from, to, page: String(page) });
-  if (track) q.set("track", track.toUpperCase());
+  if (track) q.set("track", track.trim());
   const { data, error } = useApi<{ rows: Row[] }>(`/api/history?${q}`);
   return (
     <>
       <div className="page-head">
         <div>
-          <h1>{embedded ? "Race history" : "History"}</h1>
+          <h1>{embedded ? "Race history" : "History"}{track && ` · ${track}`}</h1>
           <p className="muted">Review every locked pick and result. Top Pick P/L uses a flat $2 win bet. Recommended Bets P/L uses the suggested wagers.</p>
         </div>
       </div>
       <section className="filters">
         <label>From <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(0); }} /></label>
         <label>To <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(0); }} /></label>
-        <label>Track <input value={track} placeholder="e.g. AQU…" maxLength={5} onChange={(e) => { setTrack(e.target.value); setPage(0); }} /></label>
+        <label>Track <input value={track} placeholder="Track ID"  onChange={(e) => { setTrack(e.target.value); setPage(0); }} /></label>
+        {track && <button className="btn ghost" onClick={() => { setTrack(""); setPage(0); }}>All tracks</button>}
       </section>
       {error && <ErrorBox error={error} />}
       {!data && !error && <Loading />}
