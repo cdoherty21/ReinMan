@@ -8,7 +8,7 @@ type Row = {
   race_id: string; race_date: string; track_id: string; race_number: number; top1: string; top1_name: string | null;
   top2: string | null; top3: string | null; confidence: string; decision: string; model_version: string; created_at: string;
   locked_at: string; top1_finish: number | null; winner_rank: number | null; top1_odds: number | null;
-  top1_win_payoff: number | null; status: string | null; wagered: number; returned: number; pending_wagers: number;
+  top1_win_payoff: number | null; status: string | null; wagered: number; returned: number; pending_wagers: number; unpriced_wagers?: number;
   wager_count: number; wager_type: string | null; wager_selection: string | null; wager_status: string | null;
 };
 
@@ -60,14 +60,15 @@ function WagerBreakdown({ row, onClose, dimension = "", value = "", scope = "" }
                 <thead><tr><th>Bet</th><th>Selection</th><th>Result</th><th className="num">Stake</th><th className="num">Payout</th><th className="num">Net</th></tr></thead>
                 <tbody>
                   {data.wagers.map((w) => {
-                    const net = w.payout == null ? null : w.payout - w.cost;
+                    const payout = w.grade_status === "unpriced" ? null : w.payout;
+                    const net = payout == null ? null : payout - w.cost;
                     return (
                       <tr key={w.wager_id}>
                         <td>{wagerLabel(w.wager_type)}</td>
                         <td className="mono"><HorseSelection selection={w.selection} /></td>
                         <td><span className={`res ${w.grade_status ?? ""}`}>{w.grade_status?.replace(/_/g, " ") ?? "Pending"}</span></td>
                         <td className="num">{money(w.cost)}</td>
-                        <td className="num">{money(w.payout)}</td>
+                        <td className="num">{money(payout)}</td>
                         <td className={`num ${net == null ? "muted" : profitClass(net)}`}>{net == null ? "—" : profit(net)}</td>
                       </tr>
                     );
@@ -76,7 +77,9 @@ function WagerBreakdown({ row, onClose, dimension = "", value = "", scope = "" }
               </table>
             </div>
           )}
-          <p><b>Recommended Bets P/L </b>{data.wagers.some((w) => w.payout == null) ? <span className="muted">Pending settlement</span> : (() => {
+          <p><b>Recommended Bets P/L </b>{data.wagers.some(w => w.grade_status === "unpriced")
+            ? <span className="muted">Payoff unavailable</span>
+            : data.wagers.some((w) => w.payout == null) ? <span className="muted">Pending settlement</span> : (() => {
             const net = data.wagers.reduce((sum, w) => sum + (w.payout ?? 0) - w.cost, 0);
             return <b className={profitClass(net)}>{profit(net)}</b>;
           })()}</p>
@@ -87,7 +90,7 @@ function WagerBreakdown({ row, onClose, dimension = "", value = "", scope = "" }
 }
 
 type TrackOption = { track_id: string; name: string | null };
-function TrackSearch({ tracks, selected, onSelect }: { tracks: TrackOption[]; selected: string; onSelect: (id: string) => void }) {
+export function TrackSearch({ tracks, selected, onSelect }: { tracks: TrackOption[]; selected: string; onSelect: (id: string) => void }) {
   const id = useId();
   const display = (t: TrackOption) => t.name || t.track_id;
   const chosen = tracks.find(t => t.track_id === selected);
@@ -201,8 +204,9 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
                 <tr><th>Date</th><th>Race</th><th>Top pick</th><th className="num">Odds</th><th>Top pick finish</th><th className="hide-sm">Winner rank</th><th>Conf.</th><th className="num">Top Pick P/L</th><th>Recommended bets</th><th className="num">Recommended Bets P/L</th><th className="hide-sm">Locked</th></tr>
               </thead>
               <tbody>
-                {data.rows.map((r) => (
-                  <tr key={r.race_id}>
+                {data.rows.map((r) => {
+                  const unsettled = r.unpriced_wagers ? "Payoff unavailable" : r.pending_wagers > 0 ? "Pending" : null;
+                  return <tr key={r.race_id}>
                     <td>{fmtDate(r.race_date)}</td>
                     <td><Link to={`/race/${r.race_id}`}><b>{trackName(r.track_id)}</b> R{r.race_number}</Link></td>
                     <td><HorseNumber number={r.top1} /> {r.top1_name}</td>
@@ -213,10 +217,10 @@ export function History({ embedded = false, initialTrack = "", dimension = "", v
                     <td><Confidence level={r.confidence} /></td>
                     <td className="num"><TopPickProfit row={r} /></td>
                     <td>{r.wager_count === 1 && r.wager_type ? <><span>{wagerLabel(r.wager_type)} <HorseSelection selection={r.wager_selection} /></span><br /><span className={`res ${r.wager_status ?? ""}`}>{r.wager_status?.replace(/_/g, " ") ?? "Pending"}</span></> : r.wager_count > 1 ? <button type="button" className="linkish" onClick={() => setSelected(r)}>{r.wager_count} bets</button> : <span className="muted">Pass</span>}</td>
-                    <td className="num">{r.wagered ? <button type="button" className="btn ghost small" onClick={() => setSelected(r)} aria-label={`View wagers for ${r.track_id} race ${r.race_number}`}><span className={r.pending_wagers > 0 ? "muted" : profitClass(r.returned - r.wagered)}>{r.pending_wagers > 0 ? "Pending" : profit(r.returned - r.wagered)} ▾</span></button> : <span className="muted">Pass</span>}</td>
+                    <td className="num">{r.wagered ? <button type="button" className="btn ghost small" onClick={() => setSelected(r)} aria-label={`View wagers for ${r.track_id} race ${r.race_number}`}><span className={unsettled ? "muted" : profitClass(r.returned - r.wagered)}>{unsettled ?? profit(r.returned - r.wagered)} ▾</span></button> : <span className="muted">Pass</span>}</td>
                     <td className="hide-sm small muted">{stamp(r.created_at)}</td>
-                  </tr>
-                ))}
+                  </tr>;
+                })}
               </tbody>
             </table>
           </div>

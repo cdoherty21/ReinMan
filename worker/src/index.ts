@@ -472,6 +472,8 @@ const routes: [string, RegExp, Handler][] = [
                 (SELECT COALESCE(SUM(wg.payout),0) FROM scoped_wagers w JOIN wager_grades wg ON wg.wager_id = w.wager_id WHERE w.prediction_id = p.prediction_id) AS returned,
                 (SELECT COUNT(*) FROM scoped_wagers w LEFT JOIN wager_grades wg ON wg.wager_id = w.wager_id
                  WHERE w.prediction_id = p.prediction_id AND wg.payout IS NULL) AS pending_wagers,
+                (SELECT COUNT(*) FROM scoped_wagers w JOIN wager_grades wg ON wg.wager_id = w.wager_id
+                 WHERE w.prediction_id = p.prediction_id AND wg.status = 'unpriced') AS unpriced_wagers,
                 (SELECT COUNT(*) FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id) AS wager_count,
                 (SELECT w.wager_type FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_type,
                 (SELECT w.selection FROM scoped_wagers w WHERE w.prediction_id = p.prediction_id ORDER BY w.wager_id LIMIT 1) AS wager_selection,
@@ -634,6 +636,19 @@ const routes: [string, RegExp, Handler][] = [
       const name = encodeURIComponent(doc.filename.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
       headers.set("Content-Disposition", `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`);
       return new Response(new Blob(bytes), { headers });
+    },
+  ],
+  [
+    "POST",
+    /^\/api\/documents\/(\d+)\/retry$/,
+    async (_req, env, _url, match) => {
+      const id = Number(match[1]);
+      if (!Number.isSafeInteger(id) || id < 1) return json({ error: "Invalid document ID" }, 400);
+      const queued = await first(env.DB,
+        "UPDATE documents SET status='pending', processed_at=NULL, error=NULL WHERE id=? AND status='error' RETURNING id",
+        id);
+      if (!queued) return json({ error: "Only failed scans can be retried. Refresh the document list." }, 409);
+      return json({ queued: true });
     },
   ],
   [
