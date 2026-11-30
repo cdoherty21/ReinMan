@@ -5,6 +5,7 @@ import csv
 import io
 import re
 import subprocess
+from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -89,10 +90,17 @@ def read_document(filename: str, original: bytes | None, fallback: str) -> tuple
         return (fallback or soup.get_text("\n", strip=True))[:MAX_TEXT], tables
     text = fallback or (_text(original)[:MAX_TEXT] if original else "")
     if suffix in {".csv", ".tsv", ".txt"} and text:
-        sample = text[:2048]
+        text = text.lstrip("\ufeff")
+        sample = text[:4096]
         dialect = csv.excel_tab if suffix == ".tsv" or ("\t" in sample and suffix == ".txt") else csv.excel
+        if suffix == ".csv":
+            # Sniff complete rows so the sample boundary cannot invent a new field.
+            complete = sample.rsplit("\n", 1)[0] if len(text) > len(sample) and "\n" in sample else sample
+            try:
+                dialect = csv.Sniffer().sniff(complete, delimiters=",;\t|")
+            except csv.Error:
+                pass
         try:
-            from itertools import islice
             rows = list(islice(csv.reader(io.StringIO(text), dialect=dialect), MAX_ROWS))
             return text, [rows, _spaced_rows(text)] if suffix == ".txt" else [rows]
         except csv.Error:

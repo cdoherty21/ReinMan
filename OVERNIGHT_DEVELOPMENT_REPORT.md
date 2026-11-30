@@ -141,3 +141,9 @@ available, and rerunning identical inputs writes nothing.
 Race analysis shows how many live runners have evidence in each factor group.
 The completeness component of confidence uses field coverage, so a figure
 available for one horse contributes one horse’s worth of evidence.
+
+### Delimited racing tables
+
+CSV imports recognize comma, semicolon, tab, and pipe delimiters from a bounded
+sample. The importer handles a leading byte-order mark and preserves quoted
+values such as a trainer name containing a comma.

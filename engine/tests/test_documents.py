@@ -221,3 +221,15 @@ def test_overlapping_entry_rows_preserve_nonconflicting_fields():
     assert runner["trainer_name"] == "Joe Doe"
     assert runner["weight"] is None
     assert race["post_time"] is None
+
+
+def test_semicolon_csv_with_bom_and_quoted_names_builds_cards():
+    from reinman.document_formats import read_document
+    from reinman.document_tables import table_cards
+
+    text = '\ufeffTrack;Race Date;Race Number;Program;Horse;Trainer\n'
+    text += 'AQU;2026-11-24;1;1;First Horse;"Doe, Jane"\n'
+    text += 'AQU;2026-11-24;1;2;Second Horse;"Doe, John"\n'
+    _, tables = read_document("entries.csv", text.encode("utf-8"), text)
+    race = table_cards(tables, {})[0]["races"][0]
+    assert [runner["trainer_name"] for runner in race["runners"]] == ["Doe, Jane", "Doe, John"]
