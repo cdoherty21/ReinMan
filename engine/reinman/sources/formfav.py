@@ -162,10 +162,15 @@ def enrich(db, race_date, client, discover=False):
     meetings = client.get("form/meetings", date=race_date).get("meetings", [])
     matched = updated = created = listed = rejected = 0
     seen = set()
+    reasons = {}
+    def reject(reason):
+        nonlocal rejected
+        rejected += 1
+        reasons[reason] = reasons.get(reason, 0) + 1
     def report(deferred=False):
         return {"matched_races": matched, "runners_updated": updated, "new_races": created,
                 "provider_listed_races": listed, "unmatched_or_rejected": rejected,
-                "deferred": deferred}
+                "deferred": deferred, "rejection_reasons": reasons}
     for meeting in meetings:
         if meeting.get("country") != "us" or meeting.get("abandoned") or not meeting.get("slug"):
             continue
@@ -181,10 +186,12 @@ def enrich(db, race_date, client, discover=False):
             candidates = by_track.get((track, card.get("raceNumber")), [])
             if not candidates and discover:
                 # Never overwrite or create a second identity for a race already stored.
-                if (track not in FALLBACK_TRACKS or db.one(
-                        "SELECT 1 FROM races WHERE track_id=? AND race_date=? AND race_number=?",
-                        [track, race_date, card.get("raceNumber")])):
-                    rejected += 1
+                if track not in FALLBACK_TRACKS:
+                    reject("unknown_or_mixed_venue")
+                    continue
+                if db.one("SELECT 1 FROM races WHERE track_id=? AND race_date=? AND race_number=?",
+                          [track, race_date, card.get("raceNumber")]):
+                    reject("existing_race_not_upcoming")
                     continue
                 payload = client.get("form", date=race_date, track=meeting["slug"], race=card["raceNumber"])
                 canonical = fallback_card(payload, meeting, card, race_date, now_iso())
@@ -194,28 +201,33 @@ def enrich(db, race_date, client, discover=False):
                     created += 1
                     updated += len(canonical["races"][0]["runners"])
                 else:
-                    rejected += 1
+                    reject("fallback_validation_failed" if payload else "empty_race_detail")
                 continue
             if len(candidates) != 1:
-                rejected += 1
+                reject("no_unique_upcoming_match")
                 continue
             race = candidates[0]
             try:
                 if abs((parse_iso(card["startTime"]) - parse_iso(race["post_time"])).total_seconds()) > 900:
+                    reject("post_time_mismatch")
                     continue
             except (KeyError, TypeError, ValueError):
+                reject("invalid_post_time")
                 continue
             payload = client.get("form", date=race_date, track=meeting["slug"], race=card["raceNumber"])
             captured = now_iso()
             if not payload or payload.get("abandoned") or parse_iso(captured) >= parse_iso(race["post_time"]):
+                reject("empty_abandoned_or_posted")
                 continue
             if payload.get("raceNumber") != card["raceNumber"] or canonical_track_code(payload.get("track")) != track:
+                reject("race_identity_mismatch")
                 continue
             local = db.query("SELECT * FROM runners WHERE race_id=?", [race["race_id"]])
             remote = {(str(r.get("number")), norm_name(r.get("name"))): r for r in payload.get("runners", [])}
             active = {(r["program_number"], norm_name(r["horse_name"])) for r in local if not r["scratched"]}
             remote_active = {key for key, r in remote.items() if not r.get("scratched")}
             if not active or active != remote_active:
+                reject("active_field_mismatch")
                 continue
             matched += 1
             for runner in local:
