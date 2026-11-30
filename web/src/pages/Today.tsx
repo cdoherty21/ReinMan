@@ -37,7 +37,7 @@ function PlaysList({ rows, now }: { rows: RaceRow[]; now: number }) {
         <li key={r.race_id}>
           <Link to={`/race/${r.race_id}`}>
             <span className="when">{postTime(r.post_time)}</span>
-            <span className="where">{r.track_name || r.track_id} R{r.race_number}</span>
+            <span className="where">{trackLabel(r)} R{r.race_number}</span>
             <PickCell r={r} />
             <span className="play-bets small">
               {(r.wagers ?? []).map((b, i) => (
@@ -59,12 +59,33 @@ export function distance(r: { distance_desc: string | null; distance_yards: numb
   return f >= 8 ? `${(r.distance_yards / 1760).toFixed(2).replace(/\.?0+$/, "")} mi` : `${f.toFixed(1).replace(/\.0$/, "")}f`;
 }
 
+function trackLabel(r: Pick<RaceRow, "track_id" | "track_name">) {
+  const raw = r.track_name || r.track_id;
+  const normalized = raw.trim().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+  if (/^los alamitos(?: quarter horse)?$/i.test(normalized)) return "Los Alamitos";
+  if (/^(mnr|mountaineer(?: park)?)$/i.test(normalized)) return "Mountaineer";
+  return normalized === normalized.toUpperCase() && normalized.length > 4
+    ? normalized.toLowerCase().replace(/\b\w/g, (s) => s.toUpperCase())
+    : normalized;
+}
+
+function RankedNumber({ number }: { number: string | null }) {
+  return number
+    ? <span className="ranked-number"><HorseNumber number={number} /></span>
+    : <span className="ranked-number muted" aria-label="No prediction">—</span>;
+}
+
 function PickCell({ r }: { r: RaceRow }) {
   if (!r.top1) return <span className="muted">Awaiting analysis</span>;
   return (
-    <span className="picks">
-      <span className="primary-pick"><HorseNumber number={r.top1} /><strong>{r.top1_name || "Top pick"}</strong></span>
-      {(r.top2 || r.top3) && <span className="secondary-picks"><span className="muted small">Next</span>{r.top2 && <HorseNumber number={r.top2} />}{r.top3 && <HorseNumber number={r.top3} />}</span>}
+    <span className="today-pick-grid">
+      {([["1st", r.top1], ["2nd", r.top2], ["3rd", r.top3]] as const).map(([rank, number]) => (
+        <span className="today-pick-slot" key={rank}>
+          <span className="today-pick-rank">{rank}</span>
+          <RankedNumber number={number} />
+        </span>
+      ))}
+      <strong className="today-pick-name">{r.top1_name || "Top pick"}</strong>
     </span>
   );
 }
@@ -76,7 +97,7 @@ export function Today() {
   const now = Date.now();
   const upcoming = races.filter((r) => isUpcoming(r, now));
   const done = races.filter((r) => !upcoming.includes(r));
-  const tracks = [...new Map(races.map((r) => [r.track_id, r.track_name || r.track_id])).entries()];
+  const tracks = [...new Map(races.map((r) => [r.track_id, trackLabel(r)])).entries()];
   // Every play Rein Man made today: locked plays for races already run, plus plays still to come.
   const playSets = playsOf(races, now);
   const plays = playSets.upcoming;
@@ -158,7 +179,7 @@ export function Today() {
                   <li key={r.race_id}>
                     <Link to={`/race/${r.race_id}`}>
                       <span className="when">{postTime(r.post_time)}</span>
-                      <span className="where">{r.track_name || r.track_id} R{r.race_number}</span>
+                      <span className="where">{trackLabel(r)} R{r.race_number}</span>
                       <PickCell r={r} />
                       <Confidence level={r.confidence} />
                     </Link>
@@ -176,7 +197,7 @@ export function Today() {
                   <li key={r.race_id}>
                     <Link to={`/race/${r.race_id}`}>
                       <span className="when">{postTime(r.post_time)}</span>
-                      <span className="where">{r.track_name || r.track_id} R{r.race_number}</span>
+                      <span className="where">{trackLabel(r)} R{r.race_number}</span>
                       <span><span className="tag value">Value</span> <HorseNumber number={r.value_pick} /> {r.value_pick_name}</span>
                       {r.dark_horse && <span><span className="tag dark">Dark horse</span> <HorseNumber number={r.dark_horse} /> {r.dark_horse_name}</span>}
                     </Link>
@@ -230,10 +251,10 @@ export function RaceTable({ rows, completed }: { rows: RaceRow[]; completed?: bo
   return (
     <>
     <div className="table-wrap race-table-desktop">
-      <table className="data">
+      <table className="data today-race-table">
         <thead>
           <tr>
-            <th className="ctr">Post</th><th>Race</th><th className="hide-sm">Conditions</th><th>Rein Man's Picks</th>
+            <th className="ctr">Post</th><th>Race</th><th className="hide-sm">Conditions</th><th className="ctr" scope="col">1st</th><th className="ctr" scope="col">2nd</th><th className="ctr" scope="col">3rd</th><th scope="col">Top pick</th>
             <th className="ctr">Conf.</th><th>{completed ? "Result" : "Call"}</th>
           </tr>
         </thead>
@@ -241,9 +262,12 @@ export function RaceTable({ rows, completed }: { rows: RaceRow[]; completed?: bo
           {rows.map((r) => (
             <tr key={r.race_id} className={r.is_cancelled ? "cancelled" : ""}>
               <td className="ctr num">{r.post_time ? postTime(r.post_time) : ""}</td>
-              <td><Link to={`/race/${r.race_id}`}><b>{r.track_id}</b> R{r.race_number}</Link></td>
+              <td><Link to={`/race/${r.race_id}`}><b>{trackLabel(r)}</b> R{r.race_number}</Link></td>
               <td className="hide-sm muted">{conditions(r)}</td>
-              <td><PickCell r={r} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top1} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top2} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top3} /></td>
+              <td className="today-top-name">{r.top1 ? (r.top1_name || "Top pick") : <span className="muted">Awaiting analysis</span>}</td>
               <td className="ctr">{r.confidence ? <Confidence level={r.confidence} /> : null}</td>
               <td>
                 {completed || r.winner || r.is_cancelled || r.locked ? (
@@ -262,7 +286,7 @@ export function RaceTable({ rows, completed }: { rows: RaceRow[]; completed?: bo
         <li key={r.race_id} className={r.is_cancelled ? "cancelled" : ""}>
           <Link to={`/race/${r.race_id}`} className="race-list-link">
             <div className="race-list-header">
-              <div><strong>{r.track_id} · R{r.race_number}</strong>{r.post_time && <span className="race-list-time">{postTime(r.post_time)}</span>}</div>
+              <div><strong>{trackLabel(r)} · R{r.race_number}</strong>{r.post_time && <span className="race-list-time">{postTime(r.post_time)}</span>}</div>
               {r.confidence && <Confidence level={r.confidence} />}
             </div>
             <PickCell r={r} />
