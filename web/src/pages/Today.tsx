@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "../main";
 import { dayName, fmtDate, longDate, money, postTime, shiftDate, surfaceName, todayET, useApi, wagerLabel } from "../lib";
 import { isUpcoming, playsOf } from "../plays";
@@ -13,6 +14,7 @@ export type RaceRow = {
   predicted_at: string | null; field_size: number; locked: number | null; winner: string | null;
   top1_finish: number | null; grade_status: string | null;
   wagers?: Bet[];
+  runners?: { program_number: string; horse_name: string; horse_id: string | null }[];
   top1_name?: string; top2_name?: string; top3_name?: string; value_pick_name?: string; dark_horse_name?: string;
 };
 
@@ -35,9 +37,9 @@ function PlaysList({ rows, now }: { rows: RaceRow[]; now: number }) {
     <ul className="bets plays-list">
       {rows.map((r) => (
         <li key={r.race_id}>
-          <Link to={`/race/${r.race_id}`}>
+          <div className="today-bet-row">
             <span className="when">{postTime(r.post_time)}</span>
-            <span className="where">{trackLabel(r)} R{r.race_number}</span>
+            <Link to={`/race/${r.race_id}`} className="where">{trackLabel(r)} R{r.race_number}</Link>
             <PickCell r={r} />
             <span className="play-bets small">
               {(r.wagers ?? []).map((b, i) => (
@@ -45,7 +47,7 @@ function PlaysList({ rows, now }: { rows: RaceRow[]; now: number }) {
               ))}
             </span>
             <PlayOutcome r={r} now={now} />
-          </Link>
+          </div>
         </li>
       ))}
     </ul>
@@ -69,10 +71,59 @@ function trackLabel(r: Pick<RaceRow, "track_id" | "track_name">) {
     : normalized;
 }
 
-function RankedNumber({ number }: { number: string | null }) {
-  return number
-    ? <span className="ranked-number"><HorseNumber number={number} /></span>
-    : <span className="ranked-number muted" aria-label="No prediction">—</span>;
+function RankedNumber({ number, r }: { number: string | null; r: RaceRow }) {
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState({ left: 0, top: 0 });
+  const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLSpanElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelClose = () => { if (timer.current !== null) clearTimeout(timer.current); timer.current = null; };
+  const closeSoon = () => { cancelClose(); timer.current = setTimeout(() => setOpen(false), 220); };
+  const show = () => {
+    cancelClose();
+    const rect = trigger.current?.getBoundingClientRect();
+    if (!rect) return;
+    setPosition({ left: Math.max(8, Math.min(rect.left, window.innerWidth - 256)), top: rect.bottom + 180 > window.innerHeight ? Math.max(8, rect.top - 150) : rect.bottom + 5 });
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const outside = (e: PointerEvent) => {
+      if (e.target instanceof Node && !trigger.current?.contains(e.target) && !panel.current?.contains(e.target)) close();
+    };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") { close(); trigger.current?.focus(); setOpen(false); } };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", key);
+    window.addEventListener("resize", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", key);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("scroll", close, true);
+      if (timer.current !== null) clearTimeout(timer.current);
+    };
+  }, [open]);
+  if (!number) return <span className="ranked-number muted" aria-label="No prediction">—</span>;
+  const horse = r.runners?.find(h => h.program_number === number);
+  const name = horse?.horse_name || (number === r.top1 ? r.top1_name : number === r.top2 ? r.top2_name : number === r.top3 ? r.top3_name : number === r.value_pick ? r.value_pick_name : number === r.dark_horse ? r.dark_horse_name : undefined);
+  const raceLink = "/race/" + encodeURIComponent(r.race_id);
+  return <span className="ranked-number">
+    <button type="button" ref={trigger} className="horse-number-trigger" aria-label={`Horse ${number}${name ? ": " + name : ""}, details`} aria-expanded={open}
+      onMouseEnter={show} onMouseLeave={closeSoon} onFocus={show}
+      onBlur={e => { if (!panel.current?.contains(e.relatedTarget)) closeSoon(); }}
+      onClick={e => { e.preventDefault(); e.stopPropagation(); show(); panel.current?.querySelector("a")?.focus(); }}
+      onKeyDown={e => { if (e.key === "Tab" && !e.shiftKey && open) { const first = panel.current?.querySelector("a"); if (first) { e.preventDefault(); first.focus(); } } }}>
+      <HorseNumber number={number} />
+    </button>
+    {open && createPortal(<span ref={panel} className="horse-number-popover" style={{ left: position.left, top: position.top }} onMouseEnter={cancelClose} onMouseLeave={closeSoon} onFocus={cancelClose} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget) && e.relatedTarget !== trigger.current) closeSoon(); }} onClick={e => e.stopPropagation()}>
+      {horse?.horse_id ? <Link to={"/stables/" + encodeURIComponent(horse.horse_id)} className="horse-popover-name">{name || "View horse profile"} ↗</Link> : <strong>{name || "Horse " + number}</strong>}
+      {!horse?.horse_id && <small className="muted">Profile unavailable</small>}
+      <Link to={raceLink}>{trackLabel(r)} · Race {r.race_number} ›</Link>
+      {r.post_time && <small className="muted">{postTime(r.post_time)}</small>}
+    </span>, document.body)}
+  </span>;
 }
 
 function PickCell({ r }: { r: RaceRow }) {
@@ -82,7 +133,7 @@ function PickCell({ r }: { r: RaceRow }) {
       {([["1st", r.top1], ["2nd", r.top2], ["3rd", r.top3]] as const).map(([rank, number]) => (
         <span className="today-pick-slot" key={rank}>
           <span className="today-pick-rank">{rank}</span>
-          <RankedNumber number={number} />
+          <RankedNumber number={number} r={r} />
         </span>
       ))}
       <strong className="today-pick-name">{r.top1_name || "Top pick"}</strong>
@@ -177,12 +228,12 @@ export function Today() {
               <ul className="bets">
                 {plays.slice(0, 8).map((r) => (
                   <li key={r.race_id}>
-                    <Link to={`/race/${r.race_id}`}>
+                    <div className="today-bet-row">
                       <span className="when">{postTime(r.post_time)}</span>
-                      <span className="where">{trackLabel(r)} R{r.race_number}</span>
+                      <Link to={`/race/${r.race_id}`} className="where">{trackLabel(r)} R{r.race_number}</Link>
                       <PickCell r={r} />
                       <Confidence level={r.confidence} />
-                    </Link>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -195,12 +246,12 @@ export function Today() {
               <ul className="bets">
                 {values.slice(0, 8).map((r) => (
                   <li key={r.race_id}>
-                    <Link to={`/race/${r.race_id}`}>
+                    <div className="today-bet-row">
                       <span className="when">{postTime(r.post_time)}</span>
-                      <span className="where">{trackLabel(r)} R{r.race_number}</span>
-                      <span><span className="tag value">Value</span> <HorseNumber number={r.value_pick} /> {r.value_pick_name}</span>
-                      {r.dark_horse && <span><span className="tag dark">Dark horse</span> <HorseNumber number={r.dark_horse} /> {r.dark_horse_name}</span>}
-                    </Link>
+                      <Link to={`/race/${r.race_id}`} className="where">{trackLabel(r)} R{r.race_number}</Link>
+                      <span><span className="tag value">Value</span> <RankedNumber number={r.value_pick} r={r} /> {r.value_pick_name}</span>
+                      {r.dark_horse && <span><span className="tag dark">Dark horse</span> <RankedNumber number={r.dark_horse} r={r} /> {r.dark_horse_name}</span>}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -242,7 +293,7 @@ function Outcome({ r }: { r: RaceRow }) {
   const label = f === 1 ? "Won" : f ? `Pick ${ordinal(f)}` : "No pick";
   return (
     <span>
-      <span className={`outcome ${kind}`}>{label}</span> <span className="muted small">Winner <HorseNumber number={r.winner} /></span>
+      <span className={`outcome ${kind}`}>{label}</span> <span className="muted small">Winner {r.winner.split(",").map(n => <RankedNumber key={n} number={n.trim()} r={r} />)}</span>
     </span>
   );
 }
@@ -264,9 +315,9 @@ export function RaceTable({ rows, completed }: { rows: RaceRow[]; completed?: bo
               <td className="ctr num">{r.post_time ? postTime(r.post_time) : ""}</td>
               <td><Link to={`/race/${r.race_id}`}><b>{trackLabel(r)}</b> R{r.race_number}</Link></td>
               <td className="hide-sm muted">{conditions(r)}</td>
-              <td className="ctr today-rank"><RankedNumber number={r.top1} /></td>
-              <td className="ctr today-rank"><RankedNumber number={r.top2} /></td>
-              <td className="ctr today-rank"><RankedNumber number={r.top3} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top1} r={r} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top2} r={r} /></td>
+              <td className="ctr today-rank"><RankedNumber number={r.top3} r={r} /></td>
               <td className="today-top-name">{r.top1 ? (r.top1_name || "Top pick") : <span className="muted">Awaiting analysis</span>}</td>
               <td className="ctr">{r.confidence ? <Confidence level={r.confidence} /> : null}</td>
               <td>
@@ -284,17 +335,17 @@ export function RaceTable({ rows, completed }: { rows: RaceRow[]; completed?: bo
     <ul className="race-list-mobile">
       {rows.map((r) => (
         <li key={r.race_id} className={r.is_cancelled ? "cancelled" : ""}>
-          <Link to={`/race/${r.race_id}`} className="race-list-link">
+          <div className="race-list-link">
             <div className="race-list-header">
-              <div><strong>{trackLabel(r)} · R{r.race_number}</strong>{r.post_time && <span className="race-list-time">{postTime(r.post_time)}</span>}</div>
+              <div><Link to={`/race/${r.race_id}`}><strong>{trackLabel(r)} · R{r.race_number}</strong></Link>{r.post_time && <span className="race-list-time">{postTime(r.post_time)}</span>}</div>
               {r.confidence && <Confidence level={r.confidence} />}
             </div>
             <PickCell r={r} />
             <div className="race-list-result">
               {completed || r.winner || r.is_cancelled || r.locked ? <Outcome r={r} /> : <Decision d={r.decision} />}
-              <span className="race-list-arrow" aria-hidden="true">›</span>
+              <Link to={`/race/${r.race_id}`} className="race-list-arrow">Race details ›</Link>
             </div>
-          </Link>
+          </div>
         </li>
       ))}
     </ul>
