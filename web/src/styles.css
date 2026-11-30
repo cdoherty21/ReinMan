@@ -656,3 +656,13 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 .track-suggestions li { padding:.65rem .7rem; border-radius:5px; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:.6rem; font-size:.88rem; color:var(--green-800); }
 .track-suggestions li[aria-selected="true"], .track-suggestions li:hover { background:#eee9da; }
 .track-suggestions small { color:var(--ink-3); font-size:.72rem; }
+
+/* Account menu: separate from primary navigation links. */
+.account-menu { position: relative; align-self: center; }
+.account-menu summary { cursor: pointer; list-style: none; padding: 9px 12px; border-radius: 8px; white-space: nowrap; }
+.account-menu summary::-webkit-details-marker { display: none; }
+.account-options { display: none; position: absolute; right: 0; top: 100%; z-index: 50; min-width: 160px; padding: 8px; background: #142c24; color: #f0e6cf; border: 1px solid #ac9257; border-radius: 9px; box-shadow: 0 8px 24px #0005; }
+.account-menu[open] .account-options { display: grid; gap: 4px; }
+@media (hover: hover) { .account-menu:hover .account-options { display: grid; gap: 4px; } }
+.account-options a, .account-options button { display: block; text-align: left; width: 100%; padding: 10px; color: inherit; }
+@media (max-width: 700px) { .account-options { position: static; box-shadow: none; } }
