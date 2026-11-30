@@ -28,17 +28,17 @@ type Stats = {
 
 const DIMS: [string, string][] = [
   ["track", "Racetrack"], ["wager_type", "Wager type"], ["race_class", "Race class"], ["distance", "Distance"],
-  ["surface", "Surface"], ["track_condition", "Track condition"], ["odds_range", "Odds range"], ["confidence", "Confidence"],
+  ["surface", "Surface"], ["weather", "Weather"], ["track_condition", "Track condition"], ["odds_range", "Odds range"], ["confidence", "Confidence"],
   ["model_version", "Model version"], ["day", "Day"], ["month", "Month"], ["year", "Year"],
 ];
 
-export function Performance({ history = false, historyTrack = "" }: { history?: boolean; historyTrack?: string }) {
+export function Performance({ history = false, historyTrack = "", dimension = "", value = "", scope = "" }: { history?: boolean; historyTrack?: string; dimension?: string; value?: string; scope?: string }) {
   return <>
     <nav className="performance-tabs seg" aria-label="Performance views">
       <Link to="/performance" className={!history ? "on" : ""}>Overview</Link>
       <Link to="/performance?view=history" className={history ? "on" : ""}>Race history</Link>
     </nav>
-    {history ? <History key={historyTrack} embedded initialTrack={historyTrack} /> : <PerformanceOverview />}
+    {history ? <History key={JSON.stringify([historyTrack,dimension,value,scope])} embedded initialTrack={historyTrack} dimension={dimension} value={value} scope={scope} /> : <PerformanceOverview />}
   </>;
 }
 
@@ -129,15 +129,15 @@ function PerformanceOverview() {
             <div className="card-head">
               <h2>Breakdown</h2>
               <div className="seg">
-                <button className={view === "wagers" ? "on" : ""} onClick={() => setView("wagers")}>Wagers</button>
-                <button className={view === "picks" ? "on" : ""} onClick={() => setView("picks")}>Top picks</button>
+                <button className={view === "wagers" ? "on" : ""} onClick={() => { setView("wagers"); if (!s.wager_breakdowns[dim]) setDim("track"); }}>Wagers</button>
+                <button className={view === "picks" ? "on" : ""} onClick={() => { setView("picks"); if (!s.pick_breakdowns[dim]) setDim("track"); }}>Top picks</button>
               </div>
               <select value={dim} onChange={(e) => setDim(e.target.value)} aria-label="Break down by">
                 {DIMS.filter(([k]) => (view === "wagers" ? s.wager_breakdowns[k] : s.pick_breakdowns[k])).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
               </select>
             </div>
-            {dim === "track" && <p className="small muted">Select a racetrack to view its complete race history.</p>}
-            <Breakdown s={s} dim={dim} view={view} tracks={data?.tracks ?? []} />
+            <p className="small muted">Select any category to view its matching recorded history.</p>
+            <Breakdown s={s} dim={dim} view={view} tracks={data?.tracks ?? []} track={track} />
           </section>
 
           {!track && s.actual_wagers && <ActualWagers summary={s.actual_wagers} />}
@@ -149,8 +149,8 @@ function PerformanceOverview() {
   );
 }
 
-function Breakdown({ s, dim, view, tracks }: { s: Stats; dim: string; view: "wagers" | "picks"; tracks: { track_id: string; name: string | null }[] }) {
-  const label = (k: string) => dim === "track" ? <Link to={`/performance?view=history&track=${encodeURIComponent(k)}`} className="track-history-link">{tracks.find(t => t.track_id === k)?.name || k} ›</Link> : dim === "wager_type" ? wagerLabel(k) : k;
+function Breakdown({ s, dim, view, tracks, track }: { s: Stats; dim: string; view: "wagers" | "picks"; tracks: { track_id: string; name: string | null }[]; track: string }) {
+  const label = (k: string) => <Link to={"/performance?" + new URLSearchParams({view:"history", dimension:dim, value:k, scope:view, ...(track ? {track} : {})})} className="track-history-link">{dim === "track" ? tracks.find(t => t.track_id === k)?.name || k : dim === "wager_type" ? wagerLabel(k) : k} ›</Link>;
   if (view === "wagers") {
     const rows = Object.entries(s.wager_breakdowns[dim] ?? {});
     if (!rows.length) return <p className="muted">No graded wagers.</p>;
