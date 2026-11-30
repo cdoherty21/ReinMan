@@ -13,7 +13,7 @@ type PickM = {
 };
 type WagerM = {
   wagers: number; won: number; hit_pct: number | null; wagered: number; returned: number; net: number; roi: number | null;
-  refunded: number; avg_est_ev: number | null; max_drawdown: number; longest_losing_streak: number;
+  refunded: number; unpriced?: number; avg_est_ev: number | null; max_drawdown: number; longest_losing_streak: number;
 };
 type Stats = {
   picks: PickM; wagers: WagerM; pick_breakdowns: Record<string, Record<string, PickM>>;
@@ -80,7 +80,7 @@ function PerformanceOverview() {
           <section className="tiles">
             <div className="tile"><span>Graded races</span><b>{s.picks.graded.toLocaleString()}</b></div>
             <div className="tile"><span>Top pick wins</span><b>{pct(s.picks.win_pct)}</b><small>Place {pct(s.picks.place_pct)} · Show {pct(s.picks.show_pct)}</small></div>
-            <div className="tile"><span>Hypothetical ROI</span><b className={(s.wagers.roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.wagers.roi)}</b><small>{s.wagers.wagers} wagers · net {money(s.wagers.net)}</small></div>
+            <div className="tile"><span>Hypothetical ROI</span><b className={(s.wagers.roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.wagers.roi)}</b><small>{s.wagers.wagers} wagers · net {money(s.wagers.net)}{s.wagers.unpriced ? ` · ${s.wagers.unpriced} without payoffs` : ""}</small></div>
             <div className="tile"><span>Wagered / returned</span><b>{money(s.wagers.wagered)}</b><small>returned {money(s.wagers.returned)}</small></div>
             <div className="tile"><span>Max drawdown</span><b>{money(s.wagers.max_drawdown)}</b><small>Longest losing streak {s.wagers.longest_losing_streak}</small></div>
             <div className="tile"><span>Top pick, $2 flat win</span><b className={(s.picks.flat_win_roi ?? 0) >= 0 ? "pos" : "neg"}>{signedPct(s.picks.flat_win_roi)}</b><small>avg odds {s.picks.avg_odds != null ? `${s.picks.avg_odds.toFixed(1)}-1` : "—"}{s.picks.flat_win_unpriced ? ` · ${s.picks.flat_win_unpriced} wins awaiting payoff data` : ""}</small></div>

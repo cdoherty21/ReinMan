@@ -287,3 +287,44 @@ def test_market_benchmarks_batch_database_reads():
     assert result["paired_races_with_market"] == 181
     assert result["ml_favorite_win_pct"] == 1
     assert result["public_favorite_win_pct"] == 1
+
+
+def test_partial_official_exotic_payoffs_leave_ticket_unpriced():
+    result = _R({"2": 1, "4": 1}, payoffs=[
+        {"wager_type": "EXACTA", "winning_numbers": "2-4", "payoff_amount": 30.0, "base_amount": 2.0},
+    ])
+    wager = _w("EXACTA", "2-4 4-2", 2, 4)
+    assert grading.grade_wager(wager, {"r1": result}, datetime(2026, 1, 1, 1, tzinfo=timezone.utc)) is None
+    assert grading.grade_wager(wager, {"r1": result}, NOW)["status"] == "unpriced"
+
+
+def test_unpriced_wagers_are_separate_from_financial_totals():
+    rows = [{"graded_at": "2026-01-01", "wager_id": i, "cost": 2, "payout": payout, "status": status, "ev": None}
+            for i, (status, payout) in enumerate([("lost", 0), ("unpriced", 2), ("refunded", 2), ("won", 8)])]
+    stats = performance.wager_metrics(rows)
+    assert stats["wagers"] == 4
+    assert stats["unpriced"] == stats["refunded"] == 1
+    assert stats["wagered"] == 6
+    assert stats["returned"] == 10
+    assert stats["roi"] == pytest.approx(4 / 6)
+
+
+def test_market_comparisons_use_the_same_live_field_and_winners():
+    class BenchmarkDatabase:
+        def query(self, sql, params):
+            if "FROM runners" in sql:
+                return []
+            return [
+                {"prediction_id": 1, "program_number": str(i), "market_prob": prob,
+                 "odds_used": odds, "odds_source": "live"}
+                for i, (prob, odds) in enumerate([(0.5, 1), (0.15, 5), (0.1, 7), (0.25, 3)], 1)
+            ]
+
+    result = performance.benchmarks(BenchmarkDatabase(), [{
+        "race_id": "race", "prediction_id": 1, "status": "graded", "top1_finish": 1,
+        "details": '{"winners":["2","3"],"scratched":["1"]}', "log_loss": 0.2,
+    }])
+    assert result["paired_races_with_market"] == 1
+    assert result["market_log_loss"] == pytest.approx(0.6931471805599453)
+    assert result["uniform_log_loss"] == pytest.approx(0.4054651081081644)
+    assert result["public_favorite_win_pct"] == 0
