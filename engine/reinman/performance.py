@@ -167,12 +167,12 @@ def compute(db: Database, track_id: str | None = None) -> dict:
     params = [track_id] if track_id else []
     picks = db.query(f"""SELECT g.*, p.confidence, p.model_version, p.decision, r.track_id, r.race_date,
         COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, r.surface, r.distance_yards,
-        COALESCE(r.track_condition,'Unknown') AS track_condition
+        COALESCE(r.track_condition,'Unknown') AS track_condition, COALESCE(NULLIF(r.weather_desc,''),'Unknown') AS weather
         FROM grades g JOIN predictions p ON p.prediction_id=g.prediction_id JOIN races r ON r.race_id=g.race_id
         {where} ORDER BY r.post_time""", params)
     wagers = db.query(f"""SELECT w.wager_id, w.wager_type, w.cost, w.ev, w.est_prob, wg.status, wg.payout, wg.graded_at,
         p.confidence, p.model_version, r.track_id, r.race_date, r.surface, r.distance_yards,
-        COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, COALESCE(r.track_condition,'Unknown') AS track_condition,
+        COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, COALESCE(r.track_condition,'Unknown') AS track_condition, COALESCE(NULLIF(r.weather_desc,''),'Unknown') AS weather,
         (SELECT odds_used FROM prediction_runners pr WHERE pr.prediction_id=w.prediction_id
             AND pr.program_number=w.selection) AS sel_odds
         FROM wager_grades wg JOIN wagers w ON w.wager_id=wg.wager_id JOIN predictions p ON p.prediction_id=w.prediction_id
@@ -180,7 +180,7 @@ def compute(db: Database, track_id: str | None = None) -> dict:
     by = {
         "track": lambda r: r["track_id"], "race_class": lambda r: r["race_class"],
         "distance": lambda r: _dist_band(r["distance_yards"]), "surface": lambda r: _surface(r["surface"]),
-        "track_condition": lambda r: r["track_condition"], "confidence": lambda r: r["confidence"],
+        "track_condition": lambda r: r["track_condition"], "weather": lambda r: r["weather"], "confidence": lambda r: r["confidence"],
         "model_version": lambda r: r["model_version"], "year": lambda r: r["race_date"][:4],
         "month": lambda r: r["race_date"][:7], "day": lambda r: r["race_date"],
     }
