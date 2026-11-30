@@ -631,3 +631,15 @@ a, button, select, input, label, summary { touch-action: manipulation; }
   .race-list-header strong { white-space: normal; overflow-wrap: anywhere; }
   .race-list-link .today-pick-grid { gap: .6rem; }
 }
+
+/* Horse identity previews live outside the table's clipping container. */
+.horse-number-trigger { appearance:none; border:0; background:none; padding:0; margin:0; display:inline-flex; cursor:pointer; border-radius:5px; }
+.horse-number-trigger:focus-visible { outline:2px solid var(--gold-ink); outline-offset:3px; }
+.horse-number-trigger:hover .horse-number { box-shadow:0 0 0 2px var(--gold); }
+.horse-number-popover { position:fixed; z-index:200; width:min(240px, calc(100vw - 16px)); box-sizing:border-box; display:grid; gap:.4rem; padding:.7rem .85rem; background:var(--paper, #fffefa); color:var(--charcoal); border:1px solid var(--gold); border-radius:8px; box-shadow:0 5px 20px #0003; font-size:.85rem; text-align:left; overflow-wrap:anywhere; }
+.horse-number-popover a { color:var(--green-800); text-decoration:underline; text-underline-offset:3px; }
+.horse-number-popover .horse-popover-name { font-weight:700; font-size:.98rem; }
+.bets li .today-bet-row { display:grid; grid-template-columns:4.5rem 9rem 1fr auto; gap:.6rem; align-items:center; padding:.55rem .3rem; border-bottom:1px solid #efe9d8; }
+.bets li:last-child .today-bet-row { border-bottom:0; }
+.bets li .today-bet-row > a { display:inline; padding:0; border:0; }
+@media(max-width:640px){ .bets li .today-bet-row { grid-template-columns:4rem minmax(0,1fr); } .bets li .today-bet-row > :nth-child(n+3) { grid-column:1/-1; } }
