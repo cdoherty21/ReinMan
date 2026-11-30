@@ -83,8 +83,14 @@ def deferred(what: str, s: dict) -> dict:
 
 def stats_stale(db: Database) -> bool:
     last = db.scalar("SELECT computed_at FROM stats_cache WHERE key='overall'")
-    graded = db.scalar("SELECT MAX(graded_at) FROM grades")
-    return bool(graded) and (not last or graded > last)
+    return bool(db.scalar(
+        """SELECT EXISTS (
+             SELECT 1 FROM grades WHERE graded_at > ?
+             UNION ALL
+             SELECT 1 FROM wager_grades WHERE graded_at > ?
+           )""",
+        [last or "", last or ""],
+    ))
 
 
 def report_quota(s: dict) -> None:
@@ -254,7 +260,8 @@ def monitor(db: Database) -> dict:
     out["predict"] = job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"], fresh=fresh,
                          scope=quota.predict_scope(db), quiet=True)
     out["grade"] = job(db, "grade", grading.grade_all, db, quiet=True)
-    if out["results"]["official"] or out["grade"]["predictions_graded"] or stats_stale(db):
+    if (out["results"]["official"] or out["grade"]["predictions_graded"]
+            or out["grade"]["wagers_graded"] or stats_stale(db)):
         out["stats"] = (job(db, "stats", performance.refresh_stats, db, quiet=True)
                         if quota.may(db, "standard") else deferred("stats refresh", quota.status(db)))
     q = quota.status(db)

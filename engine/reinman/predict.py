@@ -13,7 +13,7 @@ from . import news, news_events
 from .db import Database
 from .features import build_history, data_coverage, featurize_race, projected_pace
 from .models import Ensemble
-from .probability import DEFAULT_LAMBDAS, summarize
+from .probability import odds_array, DEFAULT_LAMBDAS, summarize
 from .registry import champion
 from .selections import fair_odds, runner_factors, select
 from .util import now_iso, parse_iso, stable_hash, to_iso, us_date
@@ -71,8 +71,8 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
     X, evidence = featurize_race(h, race, runners)
     progs = [r["program_number"] for r in live]
     names = [r["horse_name"] for r in live]
-    live_odds = np.array([r["live_odds"] if r["live_odds"] is not None else np.nan for r in live], float)
-    ml = np.array([r["ml_odds"] if r["ml_odds"] is not None else np.nan for r in live], float)
+    live_odds = odds_array(live, "live_odds")
+    ml = odds_array(live, "ml_odds")
     odds = np.where(np.isfinite(live_odds), live_odds, ml)
     odds_src = ["live" if np.isfinite(live_odds[i]) else "morning_line" if np.isfinite(ml[i]) else None
                 for i in range(len(live))]

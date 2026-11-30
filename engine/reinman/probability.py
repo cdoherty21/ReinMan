@@ -15,7 +15,14 @@ import math
 import numpy as np
 from scipy.optimize import minimize
 
+from .util import parse_odds
+
 DEFAULT_LAMBDAS = (1.0, 0.81, 0.65, 0.55)
+
+
+def odds_array(runners: list[dict], field: str) -> np.ndarray:
+    values = [parse_odds(runner.get(field)) for runner in runners]
+    return np.array([np.nan if value is None else value for value in values], dtype=float)
 
 
 def _seed(key: str) -> int:

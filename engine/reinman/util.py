@@ -30,10 +30,14 @@ def parse_odds(text: Any) -> float | None:
 
     Returns None for blanks, scratches and unparseable values. Even money is 1.0.
     """
-    if text is None:
+    if text is None or isinstance(text, bool):
         return None
     if isinstance(text, (int, float)):
-        return float(text) if text >= 0 else None
+        try:
+            value = float(text)
+        except OverflowError:
+            return None
+        return value if math.isfinite(value) and value >= 0 else None
     s = str(text).strip().upper()
     if not s or s in {"SCR", "SCRATCHED", "-", "N/A", "NA"}:
         return None
@@ -42,17 +46,17 @@ def parse_odds(text: Any) -> float | None:
     m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*[/\-:]\s*(\d+(?:\.\d+)?)", s)
     if m:
         den = float(m.group(2))
-        return float(m.group(1)) / den if den > 0 else None
+        numerator = float(m.group(1))
+        return parse_odds(numerator / den) if math.isfinite(den) and den > 0 else None
     m = re.fullmatch(r"\d+(?:\.\d+)?", s)
     if m:
-        return float(s)
+        return parse_odds(float(s))
     return None
 
 
 def odds_to_prob(odds: float | None) -> float | None:
-    if odds is None or odds < 0:
-        return None
-    return 1.0 / (odds + 1.0)
+    valid = parse_odds(odds)
+    return 1.0 / (valid + 1.0) if valid is not None else None
 
 
 _NUM = r"(\d+)(?:\s+(\d+)/(\d+))?|(\d+)/(\d+)"
