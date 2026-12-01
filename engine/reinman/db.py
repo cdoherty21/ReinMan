@@ -28,6 +28,7 @@ class Database:
     # (index writes included, the number the free tier is billed on). SQLite: rows
     # changed (a test stand-in; it does not count index writes).
     rows_written = 0
+    rows_read = 0  # D1 meta.rows_read, including scanned rows
 
     def query(self, sql: str, params: Sequence[Any] = ()) -> list[dict]:
         raise NotImplementedError
@@ -199,6 +200,7 @@ class D1Database(Database):
                     raise RuntimeError(f"D1 error: {payload.get('errors')}")
                 for res in payload["result"] or []:
                     self.rows_written += int((res.get("meta") or {}).get("rows_written") or 0)
+                    self.rows_read += int((res.get("meta") or {}).get("rows_read") or 0)
                 return payload["result"]
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]

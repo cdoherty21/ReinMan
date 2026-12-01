@@ -543,3 +543,21 @@ def test_free_pp_does_not_repeat_unchanged_work_within_cooldown(db, monkeypatch)
     free_pp.collect(db, {url: "Permission fixture"})
     assert requests[-1] == (url, {"If-None-Match": '"fixture"'})
     assert db.scalar("SELECT COUNT(*) FROM documents") == 0
+
+
+def test_read_quota_defers_bulk_even_when_writes_are_low(db, monkeypatch):
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "100")
+    monkeypatch.setenv("REINMAN_READ_QUOTA_USED", "4400000")
+    s = quota.status(db)
+    assert s["rows_written"] == 100 and s["read_pct"] == 88
+    assert s["level"] == "pause_bulk"
+    assert quota.guard_bulk(db, "backfill")["deferred"] == "backfill"
+    db.rows_read += 200000
+    assert quota.status(db)["level"] == "emergency"
+
+
+def test_no_upcoming_races_skips_history_scan(db, monkeypatch):
+    def forbidden(*a, **k):
+        raise AssertionError("history scan should not run without upcoming races")
+    monkeypatch.setattr(predict, "build_history", forbidden)
+    assert predict.predict_date(db, "1900-01-01")["races_analyzed"] == 0

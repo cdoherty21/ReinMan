@@ -96,17 +96,22 @@ const COMPLETE_PREDICTION = `
          FROM wagers w WHERE w.prediction_id=p.prediction_id)
 `;
 
+// Fast cron path: older missed locks are recovered by the engine daily job.
 export async function lockDue(db: D1Database): Promise<number> {
   const r = await db
     .prepare(
       `INSERT OR IGNORE INTO locks (race_id, prediction_id)
-       SELECT r.race_id,
-              (SELECT p.prediction_id FROM predictions p WHERE p.race_id = r.race_id AND p.created_at < r.post_time
-                AND ${COMPLETE_PREDICTION} ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1)
-       FROM races r LEFT JOIN locks l ON l.race_id = r.race_id
-       WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ${NOW_SQL}
-         AND EXISTS (SELECT 1 FROM predictions p WHERE p.race_id = r.race_id AND p.created_at < r.post_time
-                     AND ${COMPLETE_PREDICTION})`,
+       WITH candidates AS MATERIALIZED (
+         SELECT r.race_id,
+                (SELECT p.prediction_id FROM predictions p
+                  WHERE p.race_id = r.race_id AND p.created_at < r.post_time
+                    AND ${COMPLETE_PREDICTION}
+                  ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1) AS prediction_id
+         FROM races r LEFT JOIN locks l ON l.race_id = r.race_id
+         WHERE l.race_id IS NULL
+           AND r.post_time BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ','now','-24 hours') AND ${NOW_SQL}
+       )
+       SELECT race_id, prediction_id FROM candidates WHERE prediction_id IS NOT NULL`,
     )
     .run();
   return r.meta.changes ?? 0;
@@ -122,7 +127,7 @@ async function dispatchMonitor(env: Env, when: Date): Promise<string> {
        AND post_time BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 hours')
                          AND strftime('%Y-%m-%dT%H:%M:%fZ','now','+24 hours')`);
   const last = await first<{ at: string | null }>(env.DB,
-    "SELECT MAX(started_at) AS at FROM job_runs WHERE job = 'monitor_dispatch' AND status IN ('ok','running')");
+    "SELECT started_at AS at FROM job_runs WHERE job = 'monitor_dispatch' AND status IN ('ok','running') ORDER BY started_at DESC LIMIT 1");
   const plan = monitorPlan(when.getTime(),
     rows.map((r) => ({ post: Date.parse(r.post_time), official: r.status === "official" }))
       .filter((r) => Number.isFinite(r.post)),

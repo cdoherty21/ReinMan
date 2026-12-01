@@ -105,10 +105,11 @@ def report_quota(s: dict) -> None:
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as fh:
-            fh.write(f"D1 rows written today: {s['rows_written']:,} of {s['limit']:,} ({s['pct']}%), "
-                     f"level **{s['level']}** — {s['source']}\n")
+            fh.write(f"D1 rows written today: {s['rows_written']:,} of {s['limit']:,} ({s['write_pct']}%), "
+                     f"level **{s['level']}** — {s['source']}\n"
+                     f"D1 reads: {s['rows_read']:,} of {s['read_limit']:,} ({s['read_pct']}%) — {s['read_source']}\n")
     if quota.RANK[s["level"]] >= quota.RANK["defer"]:
-        print(f"::warning title=D1 write budget::{s['pct']}% of today's free-tier writes used "
+        print(f"::warning title=D1 budget::{s['pct']}% of today's limiting read/write allowance used "
               f"({s['level']}); non-essential writes are deferred until 00:00 UTC. Source: {s['source']}")
 
 
@@ -237,6 +238,8 @@ def monitor(db: Database) -> dict:
     quota.start_run(db)
     q = quota.status(db, refresh=True)
     report_quota(q)
+    if q['read_pct'] >= 95:
+        return deferred('monitor: reserve remaining D1 reads', q)
     sources = automatic_sources(db)
     free = any(src.name == "puntersedge" for src in sources)
     # Free board reads are aimed just before posts (schedule.board_due); other sources
@@ -253,15 +256,16 @@ def monitor(db: Database) -> dict:
     live = [src for src in sources if src.name != "puntersedge"] if free else sources
     out["results"] = (job(db, "results", do_results, db, d, live, quiet=True) if live else
                       {"official": 0, "deferred_to": "daily"})
-    out["grade_pre"] = job(db, "lock", predict.lock_due, db, quiet=True)
+    out["grade_pre"] = job(db, "lock", predict.lock_due, db, recent_hours=24, quiet=True)
     out["documents"] = (job(db, "documents", documents.process_pending, db, quiet=True)
                         if quota.may(db, "standard") else deferred("documents", quota.status(db)))
     out["news"] = (job(db, "news", news.refresh, db, quiet=True)
                    if quota.may(db, "background") else deferred("news poll", quota.status(db)))
     out["news_events"] = (job(db, "news_events", news_events.refresh, db, d, quiet=True)
                           if quota.may(db, "standard") else deferred("news events", quota.status(db)))
-    out["predict"] = job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"], fresh=fresh,
-                         scope=quota.predict_scope(db), quiet=True)
+    out["predict"] = (job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"], fresh=fresh,
+                          scope=quota.predict_scope(db), quiet=True)
+                      if quota.status(db)["read_pct"] < 90 else deferred("prediction history refresh", quota.status(db)))
     out["grade"] = job(db, "grade", grading.grade_all, db, quiet=True)
     if (out["results"]["official"] or out["grade"]["predictions_graded"]
             or out["grade"]["wagers_graded"] or stats_stale(db)):
@@ -279,6 +283,8 @@ def daily(db: Database) -> dict:
     quota.start_run(db)
     q = quota.status(db, refresh=True)
     report_quota(q)
+    if q['read_pct'] >= 95:
+        return deferred('daily: reserve remaining D1 reads', q)
     sources = automatic_sources(db)
     for day in (_shift(d, -1), d):
         out[f"results_{day}"] = job(db, "results", do_results, db, day, sources)
@@ -297,8 +303,9 @@ def daily(db: Database) -> dict:
         out[f"news_events_{day}"] = (job(db, "news_events", news_events.refresh, db, day)
                                      if quota.may(db, "standard") else deferred("news events", quota.status(db)))
     for day in (d, _shift(d, 1)):
-        out[f"predict_{day}"] = job(db, "predict", predict.predict_date, db, day, fresh=fresh,
-                                    scope=quota.predict_scope(db))
+        out[f"predict_{day}"] = (job(db, "predict", predict.predict_date, db, day, fresh=fresh,
+                                     scope=quota.predict_scope(db))
+                                 if quota.status(db)["read_pct"] < 90 else deferred("prediction history refresh", quota.status(db)))
     out["lock"] = job(db, "lock", predict.lock_due, db)
     out["grade"] = job(db, "grade", grading.grade_all, db)
     out["stats"] = (job(db, "stats", performance.refresh_stats, db)
