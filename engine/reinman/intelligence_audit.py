@@ -100,7 +100,9 @@ def report(db: Database) -> dict:
     learning_runs = db.query("""
         SELECT started_at, status,
                CASE WHEN json_valid(details) THEN json_extract(details, '$.status') END AS outcome,
-               CASE WHEN json_valid(details) THEN json_extract(details, '$.race_days') END AS race_days
+               CASE WHEN json_valid(details)
+                    THEN COALESCE(json_extract(details, '$.race_days'),
+                                  json_extract(details, '$.official_race_days')) END AS race_days
           FROM job_runs WHERE job='train' ORDER BY id DESC LIMIT 8
     """)
     results = db.query("""

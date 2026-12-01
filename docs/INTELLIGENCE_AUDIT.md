@@ -43,3 +43,12 @@ reinman --db sqlite:///path/to/reinman.db research-specialists --start-month 202
 ```
 
 Use an existing authorized D1 configuration to collect the locked-grade baseline with `reinman --db d1 audit-intelligence`. The grouped legacy scores in that report use the stored grade definition. Newly captured paired diagnostics use horse-level outcomes and equal weight for each dead-heat winner. Use paired cohorts when comparing those scores.
+
+The existing `reinman-usage` workflow accepts `intelligence=true` to run the
+expanded aggregate audit. It reports source counts, distinct horse IDs with
+matched official finishes, program history, timed workouts, calculated chart
+figures, R2 verification totals, and recent measured storage and activity
+snapshots. Chart name keys can collide and are kept distinct from runner IDs.
+The learning job skips rebuilding historical features when the number of
+official races or dates falls below the minimum. Scheduled backtests follow
+candidate evaluations, and a forced learning run can still request a backtest.

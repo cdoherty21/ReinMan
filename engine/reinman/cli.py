@@ -529,7 +529,7 @@ def main(argv=None) -> int:
         "grade": lambda: job(db, "grade", grading.grade_all, db),
         "stats": lambda: job(db, "stats", performance.refresh_stats, db),
         "train": lambda: bulk(db, "train", lambda: guarded(db, "train", 24, a.force,
-                                                           lambda: train.train_and_maybe_promote(db))),
+                                                           lambda: train.refresh(db))),
         "backtest": lambda: bulk(db, "backtest", lambda: job(db, "backtest", backtest.run, db)),
         "backfill": lambda: bulk(db, "backfill", lambda: backfill(db, a.start, a.end)),
         "archive-originals": lambda: bulk(db, "archive-originals", lambda: job(
@@ -538,7 +538,11 @@ def main(argv=None) -> int:
         "import-otb": lambda: job(db, "import_otb", do_import_otb, db, a.path, a.track, d, a.race, a.evening),
         "source": lambda: get_source(a.name).capabilities,
     }[a.cmd]
-    print(json.dumps(fn(), indent=2, default=str))
+    result = fn()
+    if a.cmd == "train" and (output := os.environ.get("GITHUB_OUTPUT")):
+        with open(output, "a") as handle:
+            handle.write(f"trained={'true' if 'version' in result else 'false'}\n")
+    print(json.dumps(result, indent=2, default=str))
     return 0
 
 

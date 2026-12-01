@@ -243,3 +243,12 @@ def test_published_picks_cannot_change_handicapping_features():
     replay, replay_evidence = featurize_race(HistoryBuilder(), race, contaminated)
     np.testing.assert_array_equal(original, replay)
     assert original_evidence == replay_evidence
+
+
+def test_learning_refresh_skips_feature_build_when_official_dates_are_sparse(db, monkeypatch):
+    monkeypatch.setattr(train, "build_dataset", lambda *_: pytest.fail("The cohort cannot qualify"))
+    result = train.refresh(db)
+    assert result["status"] == "insufficient_data"
+    assert result["official_races"] == 0
+    assert result["official_race_days"] == 0
+    assert result["race_days_required"] == train.MIN_RACE_DAYS
