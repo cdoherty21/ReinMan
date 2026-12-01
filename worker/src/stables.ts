@@ -63,6 +63,7 @@ async function profile(db: D1Database, id: string) {
     ru.scratched, ru.extra, COALESCE(f.finish_position,json_extract(c.data,'$.finish')) AS finish_position, c.data AS chart_data
     FROM runners ru JOIN races r USING(race_id)
     LEFT JOIN result_finishers f ON f.race_id=ru.race_id AND f.program_number=ru.program_number
+      AND f.horse_name=ru.horse_name COLLATE NOCASE
     LEFT JOIN chart_lines c ON ru.horse_id LIKE 'name:%' AND c.horse_key=substr(ru.horse_id,6) AND c.race_date=r.race_date AND c.track_id=r.track_id AND c.race_number=r.race_number AND c.horse_name=ru.horse_name COLLATE NOCASE
     WHERE ru.horse_id=? ORDER BY r.race_date DESC, r.race_number DESC LIMIT 500`, [id]);
   const workouts = new Map<string, Row>(), past = new Map<string, Row>();
@@ -78,7 +79,10 @@ async function profile(db: D1Database, id: string) {
     }
   }
   for (const h of history) {
-    if (!h.scratched && Number(h.finish_position)>0) past.set([h.race_date,h.track_id].join("|"),{...h,date:h.race_date,track:h.track_id,finish:h.finish_position});
+    if (!h.scratched && Number(h.finish_position) > 0) {
+      const key = [h.race_date, h.track_id].join("|");
+      past.set(key, { ...past.get(key), ...h, date: h.race_date, track: h.track_id, finish: h.finish_position });
+    }
   }
   const completed = [...past.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date)));
   const record = assessment(completed.map(h=>Number(h.finish)));
@@ -86,7 +90,7 @@ async function profile(db: D1Database, id: string) {
   const latestEvidence = await one(db, `SELECT pr.factors FROM runners ru JOIN races r USING(race_id)
     JOIN predictions p ON p.prediction_id=(SELECT MAX(prediction_id) FROM predictions WHERE race_id=r.race_id)
     JOIN prediction_runners pr ON pr.prediction_id=p.prediction_id AND pr.program_number=ru.program_number
-    WHERE ru.horse_id=? AND pr.factors IS NOT NULL ORDER BY r.race_date DESC LIMIT 1`, [id]);
+    WHERE ru.horse_id=? AND pr.horse_name=ru.horse_name COLLATE NOCASE AND pr.factors IS NOT NULL ORDER BY r.race_date DESC LIMIT 1`, [id]);
   const next = await one(db, `SELECT r.race_id, r.race_date, r.track_id, r.race_number, r.post_time, r.surface,
     r.distance_yards, r.track_condition, r.weather_desc, r.temp_f, r.race_class, r.source, ru.program_number, ru.live_odds, ru.ml_odds, ru.updated_at AS odds_recorded_at, ru.post_position, ru.jockey_name, ru.trainer_name,
     pr.win_prob, pr.fair_odds, p.confidence, pr.factors, pr.odds_source
@@ -128,7 +132,24 @@ async function profile(db: D1Database, id: string) {
   }
   const form = history.map(h=>parse(h.extra).formfav).find(Boolean) ?? {};
   for(const key of ["sire","dam","dam_sire"]) if(!horse[key]) horse[key]=history.find(h=>h[key])?.[key];
-  const figures=completed.map(h=>Number(h.speed_fig || parse(h.chart_data).speed_fig)).filter(n=>Number.isFinite(n)&&n>0);
+  const speedHistory = completed.flatMap((start) => {
+    const chart = parse(start.chart_data);
+    const value = Number(start.speed_fig ?? chart.speed_fig);
+    return Number.isFinite(value) && value > 0
+      ? [{ date: start.date, track: start.track, value, source: start.speed_fig != null ? "Past performance" : "Result chart" }]
+      : [];
+  });
+  const figures = speedHistory.map((figure) => figure.value);
+  const tripHistory = completed.flatMap((start) => {
+    const chart = parse(start.chart_data);
+    const raw = chart.comment ?? start.comment;
+    const comment = typeof raw === "string" ? raw.trim() : "";
+    if (!comment) return [];
+    const calls = chart.call_positions ?? start.call_positions;
+    const first = Array.isArray(calls) && typeof calls[0] === "number" && calls[0] > 0 ? calls[0] : null;
+    return [{ date: start.date, track: start.track, finish: start.finish, first_call: first, comment,
+              source: chart.comment != null ? "Result chart" : "Past performance" }];
+  }).slice(0, 12);
   const evidence=parseList(latestEvidence?.factors);
   const insights = { strengths:evidence.filter(line=>line.startsWith("+ ")).slice(0,4),
     weaknesses:evidence.filter(line=>line.startsWith("− ")).slice(0,4),
@@ -137,7 +158,7 @@ async function profile(db: D1Database, id: string) {
     speed:evidence.filter(line=>line.includes("speed figure")||line.includes("Beyer figures")||line.includes("pace figures")),
     fitness:evidence.filter(line=>line.includes("Race fit |")).slice(0,10)
   };
-  return { ...horse, horse_name:horse.horse_name, horse_id:horse.horse_id, recent_form:parseForm(horse.recent_form), entry:horse.entry ? parse(horse.entry) : null, form, identity, provenance, connections:{owners:[...owners],trainers:[...trainers],jockeys:[...jockeys]}, insights, speedFigures:figures, workouts: [...workouts.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date))), pastPerformances, evidence, biography: parse(horse.biography), record, history: history.map(h => ({ ...h, details: {...parse(h.extra),chart:parse(h.chart_data)}, extra: undefined, chart_data: undefined } as Row)), next, opponents, news, preferences, extra: undefined };
+  return { ...horse, horse_name:horse.horse_name, horse_id:horse.horse_id, recent_form:parseForm(horse.recent_form), entry:horse.entry ? parse(horse.entry) : null, form, identity, provenance, connections:{owners:[...owners],trainers:[...trainers],jockeys:[...jockeys]}, insights, speedFigures:figures, speedHistory:speedHistory.slice(0, 12), tripHistory, workouts: [...workouts.values()].sort((a,b)=>String(b.date).localeCompare(String(a.date))), pastPerformances, evidence, biography: parse(horse.biography), record, history: history.map(h => ({ ...h, details: {...parse(h.extra),chart:parse(h.chart_data)}, extra: undefined, chart_data: undefined } as Row)), next, opponents, news, preferences, extra: undefined };
 }
 
 // Archive-only keys are provisional. Never attach records to a permanent runner ID
@@ -181,7 +202,7 @@ async function lockedPredictions(db: D1Database, id: string) {
   return rows(db, `SELECT r.race_id, r.race_date, r.track_id, r.race_number, p.model_version,
     pr.rank, pr.win_prob, ru.scratched, (r.is_cancelled OR r.status='cancelled') AS is_cancelled,
     (SELECT MIN(f.finish_position) FROM result_finishers f JOIN results official USING(race_id)
-     WHERE f.race_id=ru.race_id AND f.program_number=ru.program_number AND f.finish_position>0) AS finish_position
+     WHERE f.race_id=ru.race_id AND f.program_number=ru.program_number AND f.horse_name=ru.horse_name COLLATE NOCASE AND f.finish_position>0) AS finish_position
     FROM runners ru JOIN races r USING(race_id) JOIN locks l USING(race_id)
     JOIN predictions p ON p.prediction_id=l.prediction_id
     JOIN prediction_runners pr ON pr.prediction_id=l.prediction_id AND pr.program_number=ru.program_number

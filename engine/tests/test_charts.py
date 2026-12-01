@@ -139,3 +139,17 @@ def test_chart_lines_feed_the_horses_next_race(db):
     h_same = features.build_history(db, DAY)
     X_same, ev_same = features.featurize_race(h_same, dict(race, race_date=DAY), runners)
     assert "pp_lines" not in ev_same[0]
+
+
+def test_chart_closing_prices_are_benchmark_only(db):
+    _cards(db)
+    charts.apply(db, FIXTURE, FILENAME)
+    db.execute("UPDATE runners SET live_odds=99")
+    sample = next(item for item in features.build_dataset(db) if item.race_id == "PRX-20261123-1")
+    index = next(i for i, runner in enumerate(sample.runners) if runner["program_number"] == "1")
+    assert sample.closing_odds[index] == 2.50
+    assert sample.runners[index]["live_odds"] == 99
+    assert sample.X[index, features.FEATURES.index("has_ml")] == 0
+    db.execute("UPDATE chart_lines SET data=json_remove(data,'$.odds') WHERE horse_key='DONNA LIGHT'")
+    partial = next(item for item in features.build_dataset(db) if item.race_id == sample.race_id)
+    assert partial.closing_odds is None

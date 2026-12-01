@@ -28,6 +28,7 @@ import re
 import sys
 import traceback
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import backtest, documents, grading, ingest, integrations, news, news_events, performance, predict, quota, schedule, stables, train
@@ -440,6 +441,10 @@ def main(argv=None) -> int:
               "canonicalize-people", "d1-usage", "stables-refresh", "free-pp-collect",
               "exclude-non-races", "settle-resulted-races", "r2-reconcile"):
         sub.add_parser(c)
+    sub.add_parser("audit-intelligence", help="Read-only racing data and locked prediction baseline")
+    research = sub.add_parser("research-specialists", help="Local-only walk-forward specialist comparison")
+    research.add_argument("--checkpoint-dir", type=Path, help="Save fitted fold artifacts locally")
+    research.add_argument("--start-month", help="First evaluation month (YYYY-MM)")
     for c in ("daily", "train"):
         sub.add_parser(c).add_argument("--force", action="store_true", help="run even if it ran recently")
     sub.add_parser("documents").add_argument("--rescan", action="store_true")
@@ -474,6 +479,20 @@ def main(argv=None) -> int:
     if a.cmd == "d1-usage":  # READ-ONLY: writes nothing, not even a job_runs row
         from . import usage
         print(json.dumps(usage.report(db), indent=2, default=str))
+        return 0
+    if a.cmd == "audit-intelligence":
+        from .intelligence_audit import report
+        print(json.dumps(report(db), indent=2))
+        return 0
+    if a.cmd == "research-specialists":
+        if not isinstance(db, SQLiteDatabase):
+            ap.error("research-specialists requires a local SQLite database")
+        if a.start_month is not None and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", a.start_month):
+            ap.error("--start-month must use YYYY-MM")
+        if a.checkpoint_dir is not None:
+            a.checkpoint_dir.mkdir(parents=True, exist_ok=True)
+        print(json.dumps(backtest.run(db, start_month=a.start_month, specialists=True,
+                                      checkpoint_dir=a.checkpoint_dir), indent=2))
         return 0
     if a.cmd == "init":
         if isinstance(db, SQLiteDatabase):

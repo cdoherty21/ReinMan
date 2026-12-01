@@ -9,7 +9,7 @@ from datetime import timedelta
 import numpy as np
 
 from .config import POLICY
-from . import news, news_events
+from . import news, news_events, pace as pace_simulation
 from .db import Database
 from .features import build_history, data_coverage, featurize_race, projected_pace
 from .models import Ensemble
@@ -23,33 +23,26 @@ from .wagertypes import LEGS
 log = logging.getLogger("reinman.predict")
 
 
-def _latest_pools(db: Database, race_id: str, progs: list[str], since: str = "") -> dict | None:
-    rows = db.query("SELECT program_number, win_pool, place_pool, show_pool, captured_at FROM odds_snapshots "
-                    "WHERE race_id=? AND captured_at>=? ORDER BY captured_at DESC", [race_id, since])
-    latest = {}
-    for r in rows:
-        latest.setdefault(r["program_number"], r)
-    if not latest or any(p not in latest for p in progs):
+def _pool_amounts(pools: dict, progs: list[str]) -> dict | None:
+    if any(program not in pools for program in progs):
         return None
     out = {}
     for key in ("win", "place", "show"):
-        arr = np.array([latest[p][f"{key}_pool"] if latest[p][f"{key}_pool"] is not None else np.nan
-                        for p in progs], dtype=float)
-        if np.all(np.isfinite(arr)):
+        arr = np.array([pools[program].get(key) for program in progs], dtype=float)
+        if np.all(np.isfinite(arr) & (arr >= 0)) and arr.sum() > 0:
             out[key] = arr
     return out or None
 
 
-def _fresh_pools(read: dict | None, progs: list[str]) -> dict | None:
-    pools = (read or {}).get("pools") or {}
-    if not pools or any(p not in pools for p in progs):
-        return None
-    out = {}
-    for key in ("win", "place", "show"):
-        arr = np.array([pools[p][key] if pools[p].get(key) is not None else np.nan for p in progs], dtype=float)
-        if np.all(np.isfinite(arr)):
-            out[key] = arr
-    return out or None
+def _latest_pools(db: Database, race_id: str, progs: list[str], since: str, before: str) -> dict | None:
+    rows = db.query("""
+        SELECT program_number, win_pool, place_pool, show_pool, captured_at FROM odds_snapshots
+        WHERE race_id=? AND captured_at=(
+            SELECT MAX(captured_at) FROM odds_snapshots WHERE race_id=? AND captured_at BETWEEN ? AND ?
+        )
+    """, [race_id, race_id, since, before])
+    pools = {row["program_number"]: {key: row[f"{key}_pool"] for key in ("win", "place", "show")} for row in rows}
+    return _pool_amounts(pools, progs)
 
 
 def analyze_race(db: Database, h, model_version: str, model, artifact: dict, race: dict,
@@ -60,14 +53,16 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
     live = [r for r in runners if not r["scratched"]]
     if len(live) < 2:
         return None
-    since = ""
+    now = now_iso()
+    since = to_iso(parse_iso(now) - timedelta(minutes=5))
     read = (fresh or {}).get(race["race_id"])
-    if race.get("source") == "puntersedge":
-        since = to_iso(parse_iso(now_iso()) - timedelta(minutes=5))
-        if read and read["read_at"] >= since:
-            live = [dict(r, live_odds=read["odds"].get(r["program_number"])) for r in live]
-        else:
-            live = [dict(r, live_odds=None) for r in live]
+    read_at = (read or {}).get("read_at")
+    post = race.get("post_time") or now
+    if not read_at or not (since <= read_at <= now and read_at < post):
+        read = None
+    # Stored runner rows can contain old, imported or final prices. Only a
+    # timestamped observation from this ingestion cycle is eligible for wagers.
+    live = [dict(r, live_odds=(read or {}).get("odds", {}).get(r["program_number"])) for r in live]
     X, evidence = featurize_race(h, race, runners)
     progs = [r["program_number"] for r in live]
     names = [r["horse_name"] for r in live]
@@ -98,19 +93,20 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
             offered = {x["wager_type"] for x in json.loads(race["pools"])} | {"WIN", "PLACE", "SHOW"}
         except (ValueError, TypeError, KeyError):
             offered = None
-    pools = _fresh_pools(read, progs) if read else None
-    if pools is None:
-        pools = _latest_pools(db, race["race_id"], progs, since)
+    pools = _pool_amounts((read or {}).get("pools", {}), progs)
+    if pools is None and market is live_odds:
+        pools = _latest_pools(db, race["race_id"], progs, since, read_at)
     wagers = race_wagers(p, progs, odds, odds_src, pools, race["track_id"], race["race_id"], offered,
                          POLICY, lambdas)
     watch = win_watch(p, progs, odds, odds_src, POLICY)
     for w in watch:
         w["horse_name"] = names[progs.index(w["selection"])]
     odds_as_of = (read or {}).get("read_at") or db.scalar(
-        "SELECT MAX(captured_at) FROM odds_snapshots WHERE race_id=? AND live_odds IS NOT NULL", [race["race_id"]])
+        "SELECT MAX(captured_at) FROM odds_snapshots WHERE race_id=? AND live_odds IS NOT NULL "
+        "AND captured_at<=? AND captured_at<?", [race["race_id"], now, post])
     sel = select(race["race_id"], progs, names, p, comps, odds, odds_src, factors, wagers, completeness,
                  artifact.get("kind", "?"), watch=watch)
-    events = news_events.for_race(db, race["race_id"], runners, now_iso())
+    events = news_events.for_race(db, race["race_id"], runners, now)
     if events:
         sel["take"] = sel["take"] + " " + news_events.summary(events)
     q = None
@@ -133,8 +129,13 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
             "market_prob": float(q[i]) if q is not None else None,
             "ev_win": float(p[i] * (odds[i] + 1) - 1) if np.isfinite(odds[i]) else None,
             "uncertainty": float(unc[i]) if unc is not None else None, "factors": factors[i]})
+    components = {
+        name: {program: float(probability) for program, probability in zip(progs, probs)}
+        for name, probs in comps.items() if name in ("logit", "gbm", "fundamental")
+    }
     unavailable = [group for group, count in coverage.items() if not count]
     pace = projected_pace(X)
+    early_calls = [e.get("early_calls", []) for e in evidence]
     # Everything the analysis rests on except the tote's minute-to-minute numbers: the
     # card, the people, the news, the profiles. Odds-driven change is judged on the
     # output instead (``material_change``), so a tick in the pools does not store a copy.
@@ -146,14 +147,20 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
                                "cond": race.get("track_condition"), "surface": race.get("surface"),
                                "distance": race.get("distance_yards"), "post": race.get("post_time"),
                                "news": relevant_news,
+                               **({"early_calls": early_calls, "pace_version": pace_simulation.SCENARIO_VERSION}
+                                  if sum(bool(calls) for calls in early_calls) >= max(3, (len(live) + 1) // 2) else {}),
                                "horse_profiles": [e.get("horse_profile") for e in evidence],
                                "events": [(e["program_number"], e["kind"], e["url"], e["confirmed"]) for e in events]})
     return {"race": race, "selection": sel, "runners": runner_rows, "wagers": wagers, "p": p, "q": q,
             "progs": progs, "pace": pace, "inputs_hash": inputs_hash,
+            "early_calls": early_calls, "lambdas": lambdas,
             "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage},
                            "odds_basis": "live" if market is live_odds else
                            "morning_line" if market is not None else "none",
                            "odds_as_of": odds_as_of, "watch": watch,
+                           **({"model_components": components} if components else {}),
+                           "post_positions": {r["program_number"]: r["post_position"] for r in live
+                                              if r.get("post_position") is not None},
                            "news_events": news_events.as_notes(events)}}
 
 
@@ -250,13 +257,18 @@ def record(db: Database, model_version: str, a: dict, reason: str, last: dict | 
     if material_change(a, last, prob_step=prob_step) is None:
         return None
     s = a["selection"]
+    pace = a["pace"]
+    if pace and "early_calls" in a:
+        simulation = pace_simulation.scenarios(a["p"], a["progs"], a["early_calls"], race["race_id"], a["lambdas"])
+        if simulation:
+            pace = {**pace, "simulation": simulation}
     try:
         pid = db.insert("predictions", {
             "race_id": race["race_id"], "model_version": model_version, "reason": reason,
             "top1": s["top1"], "top2": s["top2"], "top3": s["top3"], "most_likely": s["most_likely"],
             "value_pick": s["value_pick"], "dark_horse": s["dark_horse"], "confidence": s["confidence"],
             "confidence_score": s["confidence_score"], "decision": s["decision"],
-            "pace": a["pace"], "take": s["take"], "inputs_hash": a["inputs_hash"],
+            "pace": pace, "take": s["take"], "inputs_hash": a["inputs_hash"],
             "data_notes": {**a["data_notes"], "expected_wagers": len(a["wagers"])}})
     except Exception as e:  # noqa: BLE001 — post time passed between analysis and insert
         log.warning("prediction for %s rejected: %s", race["race_id"], e)

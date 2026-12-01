@@ -1,4 +1,5 @@
 // Rein Man Worker: private API + static app + scheduled locking.
+import { recordedMarket } from "./market";
 import { integrations } from "./integrations";
 import { stables } from "./stables";
 import { etHour, monitorPlan } from "./schedule";
@@ -366,6 +367,7 @@ const routes: [string, RegExp, Handler][] = [
         (prediction as Record<string, unknown>).data_notes = parseJSON((prediction as Record<string, unknown>).data_notes);
       }
       return json({ race, lock, snapshots, prediction, picks, wagers, runners, results, payoffs, changes, grade, docNotes,
+        runnerDiagnostics: parseJSON(grade?.details)?.runner_diagnostics ?? null,
         supplemental: supplemental && { source: supplemental.source, ...JSON.parse(supplemental.data) },
         sportStats: sportStats && JSON.parse(sportStats.data),
       });
@@ -400,6 +402,16 @@ const routes: [string, RegExp, Handler][] = [
         date,
       );
       return json({ date, wagers, value });
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/race\/([A-Za-z0-9-]+)\/market$/,
+    async (_req, env, url, match) => {
+      const predictionId = Number(url.searchParams.get("prediction"));
+      if (!Number.isSafeInteger(predictionId) || predictionId < 1) return json({ error: "Invalid prediction" }, 400);
+      const market = await recordedMarket(env.DB, match[1], predictionId);
+      return json({ market });
     },
   ],
   [

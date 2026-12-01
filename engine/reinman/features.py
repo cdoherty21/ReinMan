@@ -24,7 +24,7 @@ from .db import Database
 from . import figures as rm_figures, historical, horse_profiles, medication
 from .ingest import canonical_people, result_name_key, unambiguous_programs
 from .probability import odds_array
-from .util import days_between, norm_name
+from .util import days_between, norm_name, parse_odds
 from .sources.tracks import track_info
 from .sources import formfav
 
@@ -513,6 +513,7 @@ def featurize_race(h: HistoryBuilder, race: dict, runners: list[dict]) -> tuple[
             calls = [p["call_positions"][0] / max(p.get("field_size") or n, 1)
                      for p in pps[:3] if p.get("call_positions") and p.get("field_size")]
             if calls:
+                ev["early_calls"] = calls
                 f["pp_early_pos"] = float(np.mean(calls))
             f["pp_last_trouble"] = float(bool(pps[0].get("trouble")))
             if pps[0].get("beaten_lengths") is not None:
@@ -606,6 +607,7 @@ class RaceSample:
     evidence: list[dict]
     finish: np.ndarray | None     # official positions (NaN if unknown), aligned with runners
     payoffs: list[dict] = field(default_factory=list)
+    closing_odds: np.ndarray | None = None
 
 
 def load_races(db: Database, start: str | None = None, end: str | None = None,
@@ -706,6 +708,10 @@ def build_dataset(db: Database, start: str | None = None, end: str | None = None
     h = HistoryBuilder(chart=_chart_lines(db), winner_archive=historical.load(db),
                        news_caution=_news_caution(db))
     races, runners, fin, pay = load_races(db, end=end)
+    # Official chart prices are outcomes-side data for benchmark scoring only.
+    chart_market = {(horse, line.get("date"), line.get("track"), line.get("race_number")):
+                    (parse_odds(line.get("odds")), line.get("finish"))
+                    for horse, lines in h.chart.items() for line in lines}
     by_date = defaultdict(list)
     for rid, race in races.items():
         by_date[race["race_date"]].append(rid)
@@ -721,8 +727,15 @@ def build_dataset(db: Database, start: str | None = None, end: str | None = None
                 finish = np.array([fin[rid].get(r["program_number"], np.nan) for r in live], dtype=float)
                 if not np.any(finish == 1):
                     continue
-                samples.append(RaceSample(rid, d, races[rid]["track_id"], races[rid], live, X, evidence,
-                                          finish, pay.get(rid, [])))
+                race = races[rid]
+                market = [chart_market.get((norm_name(r["horse_name"]), d, race["track_id"], race["race_number"]))
+                          for r in live]
+                closing = None
+                if all(quote is not None and quote[0] is not None and quote[1] == position
+                       for quote, position in zip(market, finish)):
+                    closing = np.array([quote[0] for quote in market], dtype=float)
+                samples.append(RaceSample(rid, d, race["track_id"], race, live, X, evidence,
+                                          finish, pay.get(rid, []), closing))
         for rid in todays:  # only now add date d to history
             h.add_programs(races[rid], runners[rid])
             if races[rid]["status"] == "official" and fin.get(rid):

@@ -34,7 +34,7 @@ Discounted Harville (Lo, Bacon-Shone & Busche 1995): strength for k-th place is 
 
 ## Promotion gate (continuous learning)
 A candidate replaces the champion only if, on the same untouched test races, mean
-log-loss improves with a paired-bootstrap 95% CI entirely below zero **and** calibration
+log-loss improves with a race-date-block paired-bootstrap 95% CI entirely below zero **and** calibration
 error (ECE) is not worse by more than 0.01. All registrations, promotions, rejections
 and drift warnings go to the append-only `model_events` table.
 
@@ -102,10 +102,15 @@ registered ensemble test window, including rejected candidates. The cutoff
 also recognizes test windows recorded by older releases. Previously evaluated
 races can contribute to fitting or validation if they fall within those
 chronological partitions. When the fresh test partition has fewer than the
-required races, the learning audit reports the count and retains the champion.
+required races or spans fewer than three dates, the learning audit reports the count and retains the champion.
 
 If a candidate is rejected, the latest retired champion can be restored on at
 least 100 fresh test races spanning at least three race dates. The upper bound
 of its paired 95% log-loss difference must be below −0.01, and its calibration
 error must stay within 0.01 of the incumbent. Both changes of active model run
 as a single database update and require the expected incumbent to still be active.
+
+## Specialist research and operational baseline
+
+The [intelligence audit](INTELLIGENCE_AUDIT.md) describes the evidence requirements,
+fixture results, and use of the local specialist comparison and read-only baseline.

@@ -469,3 +469,36 @@ def test_r2_reconcile_and_archive_migration_rewrite_nothing(db):
     worker = FakeWorker(db)
     archive.migrate_originals(db, worker=worker)
     assert _writes(db, lambda: archive.migrate_originals(db, worker=worker)) == 0
+
+
+def test_pace_simulation_shares_the_snapshot_without_repeated_writes(db):
+    import json
+
+    card = _card(_future(120))
+    for i, runner in enumerate(card["races"][0]["runners"]):
+        runner["extra"] = {"past_performances": [
+            {"date": "2026-11-12", "track": "AQU", "finish": i + 1,
+             "call_positions": [i + 1], "field_size": 4}
+        ]}
+    ingest.store_card(db, card, "puntersedge")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 1
+    pace = json.loads(db.scalar("SELECT pace FROM predictions"))["simulation"]
+    assert pace["simulations"] >= 4000
+    assert len(pace["runners"]) == 4
+    assert _writes(db, lambda: predict.predict_date(db, "2026-11-24")) == 0
+
+    changed = copy.deepcopy(card)
+    changed["races"][0]["runners"][-1]["scratched"] = True
+    ingest.store_card(db, changed, "puntersedge")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 1
+    latest = json.loads(db.scalar("SELECT pace FROM predictions ORDER BY prediction_id DESC LIMIT 1"))
+    assert latest["simulation"]["field_size"] == 3
+
+
+def test_imported_odds_require_a_fresh_observation_too(db):
+    import json
+    ingest.store_card(db, _card(_future(120)), "fixture-import")
+    predict.predict_date(db, "2026-11-24")
+    notes = json.loads(db.scalar("SELECT data_notes FROM predictions"))
+    assert notes["odds_basis"] == "morning_line"
+    assert db.scalar("SELECT COUNT(*) FROM prediction_runners WHERE odds_source='live'") == 0

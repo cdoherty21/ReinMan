@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 
+from . import track_intelligence
 from .db import Database
 from .grading import entry
 
@@ -197,7 +198,7 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
 def compute(db: Database, track_id: str | None = None) -> dict:
     where = "WHERE r.track_id=?" if track_id else ""
     params = [track_id] if track_id else []
-    picks = db.query(f"""SELECT g.*, p.confidence, p.model_version, p.decision, r.track_id, r.race_date,
+    picks = db.query(f"""SELECT g.*, p.confidence, p.model_version, p.decision, r.track_id, r.race_date, r.race_number,
         COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, r.surface, r.distance_yards,
         COALESCE(r.track_condition,'Unknown') AS track_condition, COALESCE(NULLIF(r.weather_desc,''),'Unknown') AS weather
         FROM grades g JOIN predictions p ON p.prediction_id=g.prediction_id JOIN races r ON r.race_id=g.race_id
@@ -247,6 +248,32 @@ def compute(db: Database, track_id: str | None = None) -> dict:
         "selection_ranking": ranking, "pl_series": series,
         "calibration": calibration(db, picks), "benchmarks": benchmarks(db, picks),
     }
+    diagnostics = [
+        (row, detail)
+        for row in picks
+        if (detail := json.loads(row["details"] or "{}").get("runner_diagnostics"))
+    ]
+    if diagnostics:
+        errors = [d["mean_finish_error"] for _, d in diagnostics if "mean_finish_error" in d]
+        paired = [d for _, d in diagnostics if "market_log_loss" in d and "win_log_loss" in d]
+        components = defaultdict(list)
+        for _, detail in diagnostics:
+            for label, scores in detail.get("component_scores", {}).items():
+                if "win_log_loss" in detail:
+                    components[label].append((scores["log_loss"], detail["win_log_loss"]))
+        out["runner_diagnostics"] = {
+            "components": {label: {"races": len(scores), "log_loss": sum(x for x, _ in scores) / len(scores),
+                                   "ensemble_log_loss": sum(y for _, y in scores) / len(scores)}
+                           for label, scores in components.items()},
+            "races": len(diagnostics), "finish_error_races": len(errors),
+            "mean_finish_error": sum(errors) / len(errors) if errors else None,
+            "paired_market_races": len(paired),
+            "win_log_loss": sum(d["win_log_loss"] for d in paired) / len(paired) if paired else None,
+            "market_log_loss": sum(d["market_log_loss"] for d in paired) / len(paired) if paired else None,
+            "observations": dict(Counter(reason for _, d in diagnostics for reason in d.get("observations", []))),
+        }
+        if track_id:
+            out["track_intelligence"] = track_intelligence.summarize(diagnostics)
     if not track_id:
         out["actual_wagers"] = actual_metrics(db)
         out["drift"] = drift(picks)
