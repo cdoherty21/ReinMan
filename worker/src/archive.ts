@@ -180,10 +180,10 @@ export async function checkWarnings(env: ArchiveEnv, now = new Date()): Promise<
 // ------------------------------------------------------------------ storage abstraction
 
 /** A document's original file, wherever it is stored: D1 chunks first, then R2. */
-export async function readOriginal(env: ArchiveEnv, id: number):
+export async function readOriginal(env: ArchiveEnv, id: number, archiveOnly = false):
   Promise<{ source: "d1"; bytes: Uint8Array<ArrayBuffer>[] } | { source: "r2"; body: ReadableStream; size: number } | { source: "none" } | { source: "unavailable"; reason: string }> {
   const bytes: Uint8Array<ArrayBuffer>[] = [];
-  for (let start = 0; ; start += 4) {
+  for (let start = 0; !archiveOnly; start += 4) {
     const rows = await env.DB.prepare("SELECT bytes FROM document_file_chunks WHERE document_id=? AND seq>=? ORDER BY seq LIMIT 4")
       .bind(id, start).all<{ bytes: number[] | ArrayBuffer }>();
     const list = rows.results ?? [];
@@ -248,7 +248,8 @@ export async function internalRoutes(req: Request, env: ArchiveEnv, url: URL, js
   if (!doc) return json({ error: "document not found" }, 404);
 
   if (m[1] === "original" && req.method === "GET") {
-    const got = await readOriginal(env, id);
+    // ?from=archive reads the R2 copy even while D1 still holds one (verification read-back).
+    const got = await readOriginal(env, id, url.searchParams.get("from") === "archive");
     if (got.source === "d1") return new Response(new Blob(got.bytes), { headers: { "X-Reinman-Source": "d1" } });
     if (got.source === "r2") return new Response(got.body, { headers: { "X-Reinman-Source": "r2", "Content-Length": String(got.size) } });
     if (got.source === "none") return json({ error: "no original stored" }, 404);

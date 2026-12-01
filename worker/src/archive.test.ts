@@ -155,9 +155,19 @@ describe("archive", () => {
     expect((await put(1, file)).status).toBe(201);
     expect((await put(1, file)).status).toBe(200); // retry is idempotent: no second object
     expect(r2.objects.size).toBe(1);
-    // Read back through R2-or-D1 and confirm.
-    const back = await call("/api/archive/internal/original/1");
+    // Verification reads the R2 object itself, even though D1 still holds a copy.
+    expect((await call("/api/archive/internal/original/1")).headers.get("X-Reinman-Source")).toBe("d1");
+    const gets = r2.gets;
+    const back = await call("/api/archive/internal/original/1?from=archive");
+    expect(back.headers.get("X-Reinman-Source")).toBe("r2");
+    expect(r2.gets).toBe(gets + 1);
     expect(createHash("sha256").update(new Uint8Array(await back.arrayBuffer())).digest("hex")).toBe(sha);
+    // A damaged R2 object is detected by the read-back even while the D1 copy is intact.
+    const stored = r2.objects.get(objectKey(sha))!;
+    r2.objects.set(objectKey(sha), { ...stored, bytes: new TextEncoder().encode("damaged") });
+    const bad = await call("/api/archive/internal/original/1?from=archive");
+    expect(createHash("sha256").update(new Uint8Array(await bad.arrayBuffer())).digest("hex")).not.toBe(sha);
+    r2.objects.set(objectKey(sha), stored);
     expect((await call("/api/archive/internal/verified/1", { method: "POST", body: JSON.stringify({ sha256: sha }) })).status).toBe(200);
     // An identical file shares the verified object: no Class A, no extra storage.
     const putsBefore = r2.puts;

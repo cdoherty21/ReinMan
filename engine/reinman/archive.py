@@ -218,7 +218,8 @@ def migrate_originals(db: Database, limit: int = 60, read_original=None, worker=
         "AND NOT EXISTS (SELECT 1 FROM archive_objects a WHERE a.document_id=d.id) ORDER BY d.id LIMIT ?", [limit])
 
     def verify(doc_id: int, sha: str) -> bool:
-        status, body = worker("GET", f"/api/archive/internal/original/{doc_id}")
+        # from=archive: read the R2 object itself, not the D1 copy that may still exist.
+        status, body = worker("GET", f"/api/archive/internal/original/{doc_id}?from=archive")
         if status != 200:
             out["stopped"] = f"read-back of {doc_id}: {status} {body[:200].decode(errors='replace')}"
             return False
