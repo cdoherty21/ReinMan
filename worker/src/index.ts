@@ -727,9 +727,25 @@ const routes: [string, RegExp, Handler][] = [
           ? json({ error: "This file is already being uploaded. Try again if it does not appear." }, 409)
           : json({ ok: true, id: doc.id, duplicate: true });
       const existing = await findUpload();
-      if (existing) return duplicateResponse(existing);
-      let id: number;
-      try {
+      let id: number | undefined;
+      if (existing?.status === "uploading") {
+        // An earlier attempt of this exact file stopped part-way (its fingerprint would
+        // otherwise block the file forever). After 15 quiet minutes one re-upload may
+        // claim it, keep its document id, and store the file again from the start.
+        const claimed = await first<{ id: number }>(env.DB,
+          `UPDATE documents SET uploaded_at=${NOW_SQL}, filename=?, mime=?, size_bytes=?, chars=?
+           WHERE id=? AND status='uploading' AND uploaded_at < strftime('%Y-%m-%dT%H:%M:%fZ','now','-15 minutes')
+           RETURNING id`,
+          filename, String(b.mime || "").slice(0, 100) || null, original?.length ?? (Number(b.size_bytes) || null),
+          text.length, existing.id);
+        if (!claimed) return duplicateResponse(existing);
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM document_chunks WHERE document_id=?").bind(claimed.id),
+          env.DB.prepare("DELETE FROM document_file_chunks WHERE document_id=?").bind(claimed.id),
+        ]);
+        id = claimed.id;
+      } else if (existing) return duplicateResponse(existing);
+      if (id === undefined) try {
         const [ins] = await env.DB.batch([
           env.DB.prepare(
             "INSERT INTO documents (filename, mime, size_bytes, chars, race_date, track_id, status) VALUES (?,?,?,?,?,?,'uploading')",
@@ -768,6 +784,8 @@ const routes: [string, RegExp, Handler][] = [
         try {
           await env.DB.batch([
             env.DB.prepare("DELETE FROM document_chunks WHERE document_id=?").bind(id),
+            env.DB.prepare("DELETE FROM document_file_chunks WHERE document_id=? AND EXISTS (SELECT 1 FROM documents WHERE id=? AND status='uploading')").bind(id, id),
+            env.DB.prepare("DELETE FROM document_upload_fingerprints WHERE document_id=? AND EXISTS (SELECT 1 FROM documents WHERE id=? AND status='uploading')").bind(id, id),
             env.DB.prepare("DELETE FROM documents WHERE id = ? AND status = 'uploading'").bind(id),
           ]);
         } catch (cleanupError) {

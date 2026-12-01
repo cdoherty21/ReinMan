@@ -227,3 +227,43 @@ describe("archive", () => {
     expect(sqlite.prepare("SELECT COUNT(*) AS n FROM documents").get()).toEqual({ n: 2 });
   });
 });
+
+describe("stalled uploads", () => {
+  const env = (sqlite: ReturnType<typeof migratedSqlite>) =>
+    ({ DB: d1(sqlite), AUTH_DISABLED: "true" }) as unknown as Parameters<typeof worker.fetch>[1];
+  async function fingerprint(bytes: Uint8Array) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return JSON.stringify([Array.from(new Uint8Array(digest)), null, null]);
+  }
+  const upload = (e: Parameters<typeof worker.fetch>[1], bytes: Uint8Array) => worker.fetch(new Request("https://x/api/documents", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: "fair-grounds_race-1_PP.pdf", mime: "application/pdf", text: "Race 1 text", original: Buffer.from(bytes).toString("base64") }),
+  }), e);
+
+  it("lets a re-upload of the same file finish a stalled attempt under the same id", async () => {
+    const sqlite = migratedSqlite();
+    const file = new TextEncoder().encode("%PDF-1.7 full program");
+    sqlite.exec(`INSERT INTO documents (id, uploaded_at, filename, size_bytes, chars, status)
+      VALUES (234, '2026-11-28T02:02:18.603Z', 'fair-grounds_race-1_PP.pdf', ${file.byteLength}, 11, 'uploading');
+      INSERT INTO document_chunks VALUES (234, 0, 'Race 1 text');`);
+    sqlite.prepare("INSERT INTO document_upload_fingerprints VALUES (?, 234)").run(await fingerprint(file));
+    const res = await upload(env(sqlite), file);
+    expect(res.status).toBe(201);
+    expect(await res.json()).toMatchObject({ ok: true, id: 234 });
+    expect(sqlite.prepare("SELECT status FROM documents WHERE id=234").get()).toEqual({ status: "pending" });
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM document_chunks WHERE document_id=234").get()).toEqual({ n: 1 });
+    expect(new Uint8Array(sqlite.prepare("SELECT bytes FROM document_file_chunks WHERE document_id=234").get()!.bytes as Uint8Array)).toEqual(file);
+    expect(sqlite.prepare("SELECT COUNT(*) AS n FROM documents").get()).toEqual({ n: 1 });
+    // A second upload of the now-complete file is a plain duplicate.
+    expect(await (await upload(env(sqlite), file)).json()).toMatchObject({ duplicate: true, id: 234 });
+  });
+
+  it("does not take over an upload that may still be in progress", async () => {
+    const sqlite = migratedSqlite();
+    const file = new TextEncoder().encode("%PDF-1.7 in flight");
+    sqlite.exec(`INSERT INTO documents (id, filename, chars, status) VALUES (9, 'x.pdf', 1, 'uploading')`); // uploaded now
+    sqlite.prepare("INSERT INTO document_upload_fingerprints VALUES (?, 9)").run(await fingerprint(file));
+    expect((await upload(env(sqlite), file)).status).toBe(409);
+    expect(sqlite.prepare("SELECT status FROM documents WHERE id=9").get()).toEqual({ status: "uploading" });
+  });
+});

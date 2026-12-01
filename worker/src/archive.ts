@@ -329,6 +329,8 @@ export async function infraStatus(env: ArchiveEnv): Promise<Record<string, unkno
            COALESCE(SUM(bytes),0) AS logical_bytes,
            (SELECT COALESCE(SUM(b),0) FROM (SELECT MAX(bytes) AS b FROM archive_objects GROUP BY object_key)) AS stored_bytes,
            SUM(verified_at IS NOT NULL) AS verified, SUM(d1_released_at IS NOT NULL) AS released,
+           (SELECT COUNT(*) FROM archive_objects a WHERE a.verified_at IS NOT NULL AND a.d1_released_at IS NULL
+              AND EXISTS (SELECT 1 FROM document_file_chunks c WHERE c.document_id=a.document_id)) AS releasable,
            MAX(stored_at) AS last_stored, MAX(verified_at) AS last_verified FROM archive_objects`),
     many<{ status: string; n: number }>("SELECT status, COUNT(*) AS n FROM documents GROUP BY status"),
     one(`SELECT (SELECT COUNT(*) FROM races) AS races, (SELECT COUNT(*) FROM results) AS results,
@@ -411,7 +413,12 @@ export async function adminRoutes(req: Request, env: ArchiveEnv, url: URL, json:
       `SELECT COUNT(*) AS n FROM archive_objects a WHERE a.verified_at IS NOT NULL AND a.d1_released_at IS NULL
          AND EXISTS (SELECT 1 FROM document_file_chunks c WHERE c.document_id=a.document_id)`,
     ).first<{ n: number }>();
-    return json({ released: docs.length, remaining: left?.n ?? 0, d1Bytes: await d1Size(env.DB) });
+    const remaining = left?.n ?? 0;
+    const message = docs.length === 0
+      ? "Nothing left to release: every verified original is already served from R2."
+      : remaining === 0 ? `Released ${docs.length}. All verified originals are now served from R2.`
+      : `Released ${docs.length}. ${remaining} left; press again to continue.`;
+    return json({ released: docs.length, remaining, d1Bytes: await d1Size(env.DB), message });
   }
   return json({ error: "not found" }, 404);
 }

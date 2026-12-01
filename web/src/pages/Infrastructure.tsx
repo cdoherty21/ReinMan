@@ -20,7 +20,7 @@ interface Status {
   d1: { bytes: number | null; engineRowsWrittenToday: number | null };
   limits: { key: string; value: number; note: string }[];
   archive: { documents: number; objects: number; logical_bytes: number; stored_bytes: number; verified: number | null;
-    released: number | null; last_stored: string | null; last_verified: string | null } | null;
+    released: number | null; releasable: number | null; last_stored: string | null; last_verified: string | null } | null;
   documents: { status: string; n: number }[];
   records: Record<string, number> | null;
   lastTraining: string | null;
@@ -106,7 +106,7 @@ export default function Infrastructure() {
       const out = await api<Record<string, unknown>>(path, { method: "POST", body: "{}" });
       const facts = Object.entries(out).filter(([k, v]) => k !== "ok" && (typeof v === "number" || typeof v === "string"))
         .map(([k, v]) => `${k.replace(/([A-Z])/g, " $1").toLowerCase()}: ${typeof v === "number" ? v.toLocaleString() : v}`);
-      setMessage(`Done.${facts.length ? ` ${facts.join(" · ")}` : ""}`);
+      setMessage(typeof out.message === "string" ? out.message : `Done.${facts.length ? ` ${facts.join(" · ")}` : ""}`);
       reload();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "Action failed");
@@ -165,7 +165,7 @@ export default function Infrastructure() {
           <h3>Cloudflare D1 (database)</h3>
           <Meter label="Database size" used={data.d1.bytes} cap={d1Cap}
             display={`${fmtBytes(data.d1.bytes)} of ${fmtBytes(d1Cap)}`}
-            tip="Reported by D1 (size_after). The Workers Free per-database limit is 500 MB. Deleting rows frees pages for reuse but D1 may keep reporting the same size." />
+            tip="Reported by D1 (size_after). The Workers Free per-database limit is 500 MB. Releasing archived originals reduced it from 211 MB to 130 MB on 2026-12-01." />
           <p className="small">Remaining before the safety value: {data.d1.bytes == null ? "Not measured" : fmtBytes(Math.max(0, d1Cap - data.d1.bytes))}</p>
           <p className="small">Rows read today (Cloudflare, account-wide): {latest && latest.day === new Date().toISOString().slice(0, 10) ? fmtN(latest.d1_rows_read) : "Not measured today"} of {FREE.d1RowsRead.toLocaleString()}</p>
           <p className="small">Rows written today (Cloudflare, account-wide): {latest && latest.day === new Date().toISOString().slice(0, 10) ? fmtN(latest.d1_rows_written) : "Not measured today"} of {FREE.d1RowsWritten.toLocaleString()}</p>
@@ -201,10 +201,18 @@ export default function Infrastructure() {
           Failed: {docs.error ?? 0} · Processed: {docs.processed ?? 0}
         </p>
         {data.incompleteUploads.length > 0 && (
-          <p className="small text-red">
-            Incomplete uploads kept in D1 (never shown as documents; re-upload to use them):{" "}
-            {data.incompleteUploads.map((u) => `${u.filename} (${fmtBytes(u.stored)} of ${fmtBytes(u.size_bytes)})`).join("; ")}
-          </p>
+          <details>
+            <summary className="small text-red">
+              {data.incompleteUploads.length} upload{data.incompleteUploads.length === 1 ? "" : "s"} never finished. Upload the same files again to complete them.
+            </summary>
+            <p className="small muted">
+              The upload stopped before the original file was saved, so these are not shown on the Documents page or scanned.
+              Uploading the identical file again finishes it under the same document number. Nothing here is deleted.
+            </p>
+            <ul className="small">{data.incompleteUploads.map((u) => (
+              <li key={u.id}>{u.filename} ({fmtBytes(u.stored)} of {fmtBytes(u.size_bytes)} saved)</li>
+            ))}</ul>
+          </details>
         )}
         {data.failedImports.length > 0 && (
           <details><summary className="small">Review failed imports ({data.failedImports.length})</summary>
@@ -223,10 +231,16 @@ export default function Infrastructure() {
             ? <button type="button" className="btn ghost" disabled={busy} onClick={() => act("/api/infra/r2/resume", "Resume R2 operations? Limits are not raised; if a limit is still exceeded, R2 pauses again.")}>Resume R2</button>
             : <button type="button" className="btn ghost" disabled={busy} onClick={() => act("/api/infra/r2/pause", "Pause all R2 operations?")}>Pause R2</button>}
           <button type="button" className="btn ghost" disabled={busy} onClick={() => act("/api/infra/archive/verify")}>Verify archive integrity (20 objects)</button>
-          <button type="button" className="btn primary" disabled={busy || !(data.archive?.verified)} onClick={() => act("/api/infra/archive/release",
-            "Remove D1 copies of up to 25 originals whose R2 copy was read back and matched its SHA-256? The R2 copy becomes the only original.")}>
-            Release verified D1 copies
-          </button>
+          {(data.archive?.releasable ?? 0) > 0 ? (
+            <button type="button" className="btn primary" disabled={busy} onClick={() => act("/api/infra/archive/release",
+              `Remove D1 copies of up to 25 of the ${data.archive?.releasable} originals whose R2 copy was read back and matched its SHA-256? The R2 copy becomes the only original.`)}>
+              Release verified D1 copies ({data.archive?.releasable} left)
+            </button>
+          ) : (
+            <button type="button" className="btn primary" disabled>
+              {(data.archive?.released ?? 0) > 0 ? `All released (${data.archive?.released} served from R2)` : "Nothing to release yet"}
+            </button>
+          )}
           <button type="button" className="btn ghost" onClick={() => setShowLog((v) => !v)}>{showLog ? "Hide" : "View"} migration history</button>
         </div>
         <details>

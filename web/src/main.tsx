@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
+import { lazy, StrictMode, Suspense, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 import { api, navigate, useLocation } from "./lib";
@@ -178,7 +178,7 @@ function Shell({ authRequired }: { authRequired: boolean }) {
               {label}
             </Link>
           ))}
-          {authRequired && <details className="account-menu" onClick={e => e.stopPropagation()}><summary aria-label="Account menu">Account ▾</summary><div className="account-options"><Link to="/settings" className="account-setting">Settings</Link><button className="logout" onClick={async () => { await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {}); window.dispatchEvent(new Event("reinman:logout")); }}>Sign out</button></div></details>}
+          {authRequired && <AccountMenu />}
         </nav>
       </header>
       <main className="page" id="main" tabIndex={-1}><Suspense fallback={<Loading />}>{page}</Suspense></main>
@@ -187,6 +187,35 @@ function Shell({ authRequired }: { authRequired: boolean }) {
         Selections are recorded before post time and graded against official results. Historical results cannot predict future returns.
       </footer>
     </>
+  );
+}
+
+/** Account menu: opens on hover (mouse) or tap/click; closes when the pointer leaves,
+ *  on a tap or click anywhere else, on Escape, and after choosing an option. */
+function AccountMenu() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const hoverable = useRef(typeof window !== "undefined" && window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); };
+  }, [open]);
+  return (
+    <div className="account-menu" ref={ref} onClick={(e) => e.stopPropagation()}
+      onMouseEnter={() => hoverable.current && setOpen(true)} onMouseLeave={() => hoverable.current && setOpen(false)}>
+      <button type="button" className="account-toggle" aria-label="Account menu" aria-haspopup="menu" aria-expanded={open}
+        onClick={() => setOpen((v) => (hoverable.current ? true : !v))}>Account ▾</button>
+      {open && (
+        <div className="account-options" role="menu">
+          <span onClick={() => setOpen(false)}><Link to="/settings" className="account-setting">Settings</Link></span>
+          <button className="logout" onClick={async () => { setOpen(false); await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {}); window.dispatchEvent(new Event("reinman:logout")); }}>Sign out</button>
+        </div>
+      )}
+    </div>
   );
 }
 
