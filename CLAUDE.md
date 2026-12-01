@@ -35,6 +35,13 @@ In short:
 * **Check real usage with the read-only `reinman-usage` workflow** (`reinman d1-usage`).
   It reports Cloudflare's measured numbers and per-job counts, clearly labelled.
 
+## R2 archive and free-tier guard
+
+Original uploads live in the private R2 bucket `rein-man-archive`. Read
+`docs/R2_ARCHIVE.md` before touching R2. Every R2 operation must call `reserve()` in
+`worker/src/archive.ts` first; never add a public URL, an Infrequent Access object or a
+code path that raises `infra_limits`.
+
 ## GitHub Actions minutes are a hard budget too
 
 The repository is private on GitHub Free: 2,000 Actions minutes a month, each job rounded

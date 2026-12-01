@@ -2,10 +2,13 @@
 import { integrations } from "./integrations";
 import { stables } from "./stables";
 import { etHour, monitorPlan } from "./schedule";
+import { adminRoutes, importsPaused, internalRoutes, isPdf, readOriginal } from "./archive";
 import { COOKIE, checkPassword, hashPassword, makeSession, randomToken, readCookie, sameEmail, sessionCookie, sha256, verifySession } from "./auth";
 
 export interface Env {
   DB: D1Database;
+  /** Private R2 bucket rein-man-archive (originals), behind the free-tier guard in archive.ts. */
+  ARCHIVE?: R2Bucket;
   ASSETS: Fetcher;
   /** The login email; password-reset emails go here. (REINMAN_USERNAME is accepted as a fallback.) */
   REINMAN_EMAIL?: string;
@@ -198,6 +201,7 @@ export function scheduledJobsDue(when: Date): { daily: boolean; learn: boolean }
 async function dispatchDocuments(env: Env): Promise<string> {
   const pending = await first(env.DB, "SELECT id FROM documents WHERE status='pending' LIMIT 1");
   if (!pending) return "no pending documents";
+  if (await importsPaused(env.DB)) return "imports paused";
   if (!env.GITHUB_TOKEN || !env.GITHUB_REPO) return "dispatch not configured";
   const claim = await first(env.DB,
     `INSERT INTO job_runs (job, status)
@@ -625,12 +629,14 @@ const routes: [string, RegExp, Handler][] = [
         env.DB, "SELECT filename FROM documents WHERE id = ? AND status != 'uploading'", id,
       );
       if (!doc) return json({ error: "not found" }, 404);
-      const firstChunk = await first<{ pdf: number }>(
-        env.DB, "SELECT hex(substr(bytes, 1, 5)) = '255044462D' AS pdf FROM document_file_chunks WHERE document_id = ? AND seq = 0", id,
-      );
+      const pdf = await isPdf(env, id);
       const headers = new Headers({ "Cache-Control": "private, no-store" });
       const download = url.searchParams.has("download");
-      if (!firstChunk || (!download && /\.(html?|docx|xlsx|png|jpe?g|webp|tiff?)$/i.test(doc.filename))) {
+      const original = !download && /\.(html?|docx|xlsx|png|jpe?g|webp|tiff?)$/i.test(doc.filename)
+        ? { source: "none" as const } : await readOriginal(env, id);
+      if (original.source === "none" || original.source === "unavailable") {
+        if (original.source === "unavailable" && download)
+          return json({ error: `The original is archived but unavailable right now (${original.reason}). The extracted text is still available.` }, 503);
         const text = await all<{ text: string }>(
           env.DB, "SELECT text FROM document_chunks WHERE document_id = ? ORDER BY seq", id,
         );
@@ -638,20 +644,11 @@ const routes: [string, RegExp, Handler][] = [
         if (download) headers.set("Content-Disposition", 'attachment; filename="extracted-text.txt"');
         return new Response(text.map((row) => row.text).join(""), { headers });
       }
-      const bytes: Uint8Array<ArrayBuffer>[] = [];
-      for (let start = 0; ; start += 4) {
-        const rows = await all<{ bytes: number[] }>(
-          env.DB, "SELECT bytes FROM document_file_chunks WHERE document_id=? AND seq>=? ORDER BY seq LIMIT 4", id, start,
-        );
-        bytes.push(...rows.map((row) => Uint8Array.from(row.bytes)));
-        if (rows.length < 4) break;
-      }
-      const pdf = firstChunk.pdf === 1;
       // Only native PDFs and inert text are displayed on the authenticated origin.
       headers.set("Content-Type", download ? "application/octet-stream" : pdf ? "application/pdf" : "text/plain; charset=utf-8");
       const name = encodeURIComponent(doc.filename.replace(/[\uD800-\uDFFF]/gu, "\uFFFD")).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`);
       headers.set("Content-Disposition", `${download ? "attachment" : "inline"}; filename*=UTF-8''${name}`);
-      return new Response(new Blob(bytes), { headers });
+      return new Response(original.source === "d1" ? new Blob(original.bytes) : original.body, { headers });
     },
   ],
   [
@@ -683,6 +680,8 @@ const routes: [string, RegExp, Handler][] = [
         filename?: string; mime?: string; size_bytes?: number; text?: string;
         race_date?: string; track_id?: string; original?: string;
       };
+      if (await importsPaused(env.DB))
+        return json({ error: "Imports are paused by the administrator. Nothing was saved; upload again after imports resume." }, 503);
       const text = typeof b.text === "string" ? b.text : "";
       const filename = String(b.filename || "").slice(0, 200);
       if (!filename || (!text.trim() && b.original === undefined))
@@ -892,6 +891,8 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
     try {
+      // The engine (GitHub Actions on main) reaches the archive with an OIDC token, not a cookie.
+      if (url.pathname.startsWith("/api/archive/internal/")) return withSecurity(await internalRoutes(req, env, url, json));
       const authRes = await handleAuth(req, env, url);
       if (authRes) return withSecurity(authRes);
       const authed = await isAuthed(req, env);
@@ -904,6 +905,8 @@ export default {
           if (env.AUTH_DISABLED === "true") return withSecurity(json({ error: "Private sign-in required" }, 403));
           return withSecurity(await integrations(req, url, env.DB, env.GITHUB_INTEGRATION_SECRETS_TOKEN, json));
         }
+        if (url.pathname.startsWith("/api/infra/"))
+          return withSecurity(await adminRoutes(req, env, url, json, env.AUTH_DISABLED === "true"));
         if (url.pathname === "/api/stables" || url.pathname.startsWith("/api/stables/")) {
           if (env.AUTH_DISABLED === "true" && (req.method !== "GET" || url.pathname.includes("/notifications") || url.searchParams.get("favorites") === "1")) return withSecurity(json({error:"Private sign-in required"},403));
           return withSecurity(await stables(req, env.DB, url));

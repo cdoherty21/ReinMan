@@ -49,3 +49,10 @@ These branches are kept (not deleted) because they are the only record of what r
 | When (UTC) | Commit | Workflow run | What it did |
 |---|---|---|---|
 | 21:24 | `8168399` | reinman-maintenance #4 (`settle-resulted-races`) | Marked 44 races from 2026-11-23 (FL 8, MNR 7, MVR 10, PRX 9, ZIA 10) `status='official'`. Each already had an official result stored, but stayed `scheduled` because its result was saved before its card. Only the status changed. Training and form history only use official races, so these were invisible until now. Ingest now marks such races official itself. |
+
+## 2026-12-01 — private R2 archive and free-tier guard (branch `claude/r2-archive-guard`)
+
+| When (UTC) | Commit | Workflow | What it did |
+|---|---|---|---|
+| 03:21 | — | Cloudflare API | Created the private R2 bucket `rein-man-archive` (Standard storage, ENAM, no public URL or custom domain). |
+| on deploy | branch merge | reinman-deploy (migration `0106_archive_guard`) | New tables `infra_limits`, `r2_state`, `r2_daily`, `archive_objects`, `infra_snapshots`, `archive_log`. No existing rows changed or removed. Baseline before: D1 210,911,232 bytes; 273 documents; 595 original chunks (86,949,888 bytes, 250 documents); 606 text chunks (18,483,243 bytes); 5,445 historical winner rows. Documents 121 and 233 are incomplete uploads (status `uploading`) and are left in D1. |

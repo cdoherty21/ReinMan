@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, fmtDate, useApi } from "../lib";
+import Infrastructure from "./Infrastructure";
 
 const providers = [
   ["formfav", "FormFav"],
@@ -108,6 +109,7 @@ export default function Settings() {
           </article>
         );
       })}
+      <Infrastructure />
     </section>
   );
 }
