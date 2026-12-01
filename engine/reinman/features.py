@@ -658,13 +658,13 @@ def load_races(db: Database, start: str | None = None, end: str | None = None,
     return races, runners, fin, pay
 
 
-def _chart_lines(db: Database) -> dict:
+def _chart_lines(db: Database, *, ensure: bool = True) -> dict:
     """Result-chart lines by horse, with Rein Man's own speed and pace figures added in
     memory (figures.py; nothing is written). Lines stored before fractions were kept get
     them from the race's official result."""
     from .charts import load_lines
     from .ingest import race_id_for
-    lines = load_lines(db)
+    lines = load_lines(db, ensure=ensure)
     missing = {race_id_for(ln["track"], ln["date"], ln["race_number"])
                for group in lines.values() for ln in group
                if not ln.get("fractions") and ln.get("track") and ln.get("date") and ln.get("race_number")}

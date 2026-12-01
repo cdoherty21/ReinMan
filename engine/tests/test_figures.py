@@ -78,3 +78,15 @@ def test_figures_reach_a_later_race_and_only_from_before(db):
     same_day = dict(later, race_id="PRX-20261123-9", race_date="2026-11-23")
     X, _ = features.featurize_race(features.build_history(db, "2026-11-23"), same_day, [runner, other])
     assert math.isnan(X[0, col])  # never a figure from the race day itself or later
+
+
+def test_missing_half_mile_lengths_are_unavailable():
+    line = {"distance_yards": 1320, "surface": "D", "fractions": [23.1, 46.8],
+            "call_lengths": [0, None], "final_time": 71, "beaten_lengths": 2, "finish": 3}
+    figures.annotate({"horse": [line]})
+    assert "rm_early" not in line and "rm_late" not in line
+    assert line["rm_speed_evidence"] == {
+        "methodology": figures.METHODOLOGY_VERSION,
+        "timing_basis": "estimated_from_beaten_lengths",
+        "track_variant": None,
+    }

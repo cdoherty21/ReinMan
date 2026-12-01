@@ -32,6 +32,7 @@ import math
 from collections import defaultdict
 from statistics import median
 
+METHODOLOGY_VERSION = "rmsf-v1.1"
 SEC_PER_LENGTH = 0.2
 POINTS_PER_YPS = 38.0
 PAR_6F = 1320 / 71.0                     # yd/s for 6f in 1:11.00 = 80
@@ -66,8 +67,11 @@ def pace(line: dict) -> tuple[float | None, float | None]:
     fr, calls, yards = line.get("fractions") or [], line.get("call_lengths") or [], line.get("distance_yards")
     if len(fr) < 2 or len(calls) < 2 or not yards or yards <= HALF + 200:
         return None, None
+    fraction, lengths = fr[1], calls[1]
+    if fraction is None or lengths is None or fraction <= 0:
+        return None, None
     kind = _route(yards)
-    half = fr[1] + SEC_PER_LENGTH * max(0.0, float(calls[1] or 0))
+    half = fraction + SEC_PER_LENGTH * max(0.0, float(lengths))
     early = BASE + (PAR_HALF[kind] - half) * (POINTS_PER_YPS * HALF / PAR_HALF[kind] ** 2)
     late = None
     t, beaten = line.get("final_time"), line.get("beaten_lengths")
@@ -105,7 +109,15 @@ def annotate(lines_by_horse: dict[str, list[dict]]) -> int:
     for ln in every:
         raw = raw_speed(ln)
         if raw is not None:
-            ln["rm_speed"] = round(raw - var.get((ln.get("track"), ln.get("date"), ln.get("surface")), 0.0), 1)
+            key = (ln.get("track"), ln.get("date"), ln.get("surface"))
+            variant = var.get(key)
+            ln["rm_speed"] = round(raw - (variant if variant is not None else 0.0), 1)
+            ln["rm_speed_evidence"] = {
+                "methodology": METHODOLOGY_VERSION,
+                "timing_basis": "winner_time" if ln["beaten_lengths"] == 0 and ln.get("finish") == 1
+                                else "estimated_from_beaten_lengths",
+                "track_variant": variant,
+            }
             n += 1
         early, late = pace(ln)
         if early is not None:
@@ -131,6 +143,11 @@ def features(lines: list[dict]) -> tuple[dict, dict]:
         if len(figs) >= 3:
             f["rm_speed_trend"] = figs[0] - (figs[1] + figs[2]) / 2
         ev["rm_figures"] = figs[:5]
+        ev["rm_speed_observations"] = [
+            {"date": ln.get("date"), "track": ln.get("track"), "value": ln["rm_speed"],
+             **ln["rm_speed_evidence"]}
+            for ln in lines if ln.get("rm_speed_evidence")
+        ][:5]
     for key, name in (("rm_early", "rm_early_avg3"), ("rm_late", "rm_late_avg3")):
         vals = [ln[key] for ln in lines if ln.get(key) is not None][:3]
         if vals:
