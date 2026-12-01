@@ -15,6 +15,11 @@ type WagerM = {
   wagers: number; won: number; hit_pct: number | null; wagered: number; returned: number; net: number; roi: number | null;
   refunded: number; unpriced?: number; avg_est_ev: number | null; max_drawdown: number; longest_losing_streak: number;
 };
+type TrackIntelligence = {
+  historical: { context: string; gate: string; races: number; actual: number; expected: number; difference_ci: [number, number] | null }[];
+  latest_date: string | null;
+  latest_card: { race_number: number; context: string; gates: Record<string, [number, number]>; estimates?: Record<string, number> }[];
+};
 type Stats = {
   picks: PickM; wagers: WagerM; pick_breakdowns: Record<string, Record<string, PickM>>;
   wager_breakdowns: Record<string, Record<string, WagerM>>;
@@ -23,6 +28,11 @@ type Stats = {
   calibration: { predicted: number; actual: number; n: number }[];
   benchmarks: Record<string, number | null>;
   actual_wagers?: { recorded: number; settled: number; wagered: number; returned: number; net: number; roi: number | null };
+  track_intelligence?: TrackIntelligence;
+  runner_diagnostics?: { races: number; finish_error_races: number; mean_finish_error: number | null;
+    paired_market_races: number; win_log_loss: number | null; market_log_loss: number | null;
+    observations: Record<string, number>;
+    components?: Record<string, { races: number; log_loss: number; ensemble_log_loss: number }> };
   drift?: { status: string; recent_log_loss?: number; prior_log_loss?: number };
 };
 
@@ -138,6 +148,26 @@ function PerformanceOverview() {
             <Breakdown s={s} dim={dim} view={view} tracks={data?.tracks ?? []} track={track} />
           </section>
 
+          {s.runner_diagnostics && <section className="card">
+            <h2>Locked Prediction Diagnostics</h2>
+            <p className="small muted">{s.runner_diagnostics.races} races with matched official finishes.
+              {s.runner_diagnostics.mean_finish_error != null &&
+                <> Mean absolute finish error {s.runner_diagnostics.mean_finish_error.toFixed(2)} positions across {s.runner_diagnostics.finish_error_races} complete fields.</>}
+            </p>
+            {s.runner_diagnostics.paired_market_races > 0 && <p className="small">
+              Win log loss {s.runner_diagnostics.win_log_loss?.toFixed(3)} for Rein Man and {s.runner_diagnostics.market_log_loss?.toFixed(3)}
+              {" for the recorded market across "}{s.runner_diagnostics.paired_market_races} matched races.
+            </p>}
+            {Object.entries(s.runner_diagnostics.components ?? {}).map(([component, scores]) => <p key={component} className="small">
+              {COMPONENTS[component] ?? component} log loss {scores.log_loss.toFixed(3)} · Ensemble {scores.ensemble_log_loss.toFixed(3)}
+              {" · "}{scores.races} paired races
+            </p>)}
+            <ul className="small">
+              {Object.entries(s.runner_diagnostics.observations).map(([observation, count]) =>
+                <li key={observation}>{OBSERVATIONS[observation] ?? observation} · {count}</li>)}
+            </ul>
+          </section>}
+          {track && s.track_intelligence && <TrackTendencies profile={s.track_intelligence} />}
           {!track && s.actual_wagers && <ActualWagers summary={s.actual_wagers} />}
         </>
       )}
@@ -145,6 +175,50 @@ function PerformanceOverview() {
       <Models />
     </>
   );
+}
+
+const COMPONENTS: Record<string, string> = {
+  logit: "Conditional logit", gbm: "Gradient boosting", fundamental: "Fundamental blend",
+};
+
+const OBSERVATIONS: Record<string, string> = {
+  top_pick_scratched: "Top pick scratched",
+  top_pick_outside_top_three: "Top pick finished outside the top three",
+  winner_outside_top_three: "Winner ranked outside the top three",
+  market_assigned_winner_more_probability: "Recorded market gave the winner more probability",
+};
+
+function TrackTendencies({ profile }: { profile: TrackIntelligence }) {
+  const { historical, latest_date, latest_card } = profile;
+  if (!historical.length && !latest_card.length) return null;
+  return <section className="card">
+    <h2>Market-Adjusted Post Results</h2>
+    <p className="small muted">Wins by relative starting gate versus those expected from the locked market line.
+      Only complete, identity-matched fields with recorded gate positions qualify.</p>
+    {historical.length > 0 && <div className="table-wrap"><table className="data compact">
+      <thead><tr><th scope="col">Conditions</th><th scope="col">Gate</th><th scope="col" className="num">Races</th>
+        <th scope="col" className="num">Actual wins</th><th scope="col" className="num">Expected wins</th><th scope="col">Difference per race (95% interval)</th></tr></thead>
+      <tbody>{historical.map((row) => <tr key={row.context + row.gate}>
+        <td>{row.context}</td><th scope="row">{row.gate}</th><td className="num">{row.races}</td>
+        <td className="num">{row.actual.toFixed(1)}</td><td className="num">{row.expected.toFixed(1)}</td>
+        <td>{row.difference_ci ? row.difference_ci.map((bound) => signedPct(bound)).join(" to ") : "Fewer than 20 races"}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    {latest_card.length > 0 && latest_date && <details>
+      <summary>Race-by-race evidence for {fmtDate(latest_date)}</summary>
+      <p className="small muted">Each entry shows actual and market-expected wins. The estimated difference after each race pools the card with comparable historical races and gives the equivalent of 20 races to the prior.</p>
+      <div className="table-wrap"><table className="data compact">
+        <thead><tr><th scope="col">Race</th><th scope="col">Conditions</th><th scope="col">Inside</th><th scope="col">Middle</th><th scope="col">Outside</th></tr></thead>
+        <tbody>{latest_card.map((row) => <tr key={row.race_number}>
+          <th scope="row">{row.race_number}</th><td>{row.context}</td>
+          {["Inside", "Middle", "Outside"].map(gate => <td key={gate}>
+            {row.gates[gate].map((value) => value.toFixed(2)).join(" / ")}
+            {row.estimates && <div className="muted small">{signedPct(row.estimates[gate])} estimated difference</div>}
+          </td>)}
+        </tr>)}</tbody>
+      </table></div>
+    </details>}
+  </section>;
 }
 
 function Breakdown({ s, dim, view, tracks, track }: { s: Stats; dim: string; view: "wagers" | "picks"; tracks: { track_id: string; name: string | null }[]; track: string }) {
@@ -257,6 +331,8 @@ function Models() {
         {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}
         {typeof readiness?.fresh_test_races === "number" && typeof readiness.fresh_test_required === "number"
           && ` · ${readiness.fresh_test_races} of ${readiness.fresh_test_required} fresh test races`}
+        {typeof readiness?.fresh_test_days === "number" && typeof readiness.fresh_test_days_required === "number"
+          && ` · ${readiness.fresh_test_days} of ${readiness.fresh_test_days_required} fresh test days`}
         {typeof readiness?.runner_starts === "number" && ` · ${readiness.runner_starts.toLocaleString()} runner starts`}
       </p>}
       {!data ? (error ? null : <Loading />) : (

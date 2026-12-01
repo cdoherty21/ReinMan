@@ -80,6 +80,13 @@ type NewsEvent = { program_number: string; horse_name: string; role: string; ent
 const EVENT_LABEL: Record<string, string> = { scratch: "Scratch talk", jockey_change: "Jockey change", equipment: "Equipment",
   barn_trouble: "Barn news", health: "Health news" };
 type Watch = { selection: string; horse_name?: string; est_prob: number; morning_line: number; min_odds: number; rationale: string };
+type PaceEstimate = { early_position: number; calls: number; program_number: string; front_third_rate: number };
+type PaceScenario = { runners: Record<string, { win: number }>; most_frequent_exacta: string[]; exacta_frequency: number };
+type PaceSimulation = { simulations: number; field_size: number; runners: PaceEstimate[]; scenarios?: Record<"slow" | "hot", PaceScenario> };
+type MarketHistory = { opening_at: string; latest_at: string; runners: {
+  program_number: string; horse_name: string; opening_odds: number; latest_odds: number;
+  opening_probability: number; latest_probability: number;
+}[] };
 type RaceResp = {
   race: Record<string, string | number | null>;
   lock: { prediction_id: number; locked_at: string } | null;
@@ -87,7 +94,7 @@ type RaceResp = {
   prediction: null | {
     prediction_id: number; created_at: string; model_version: string; top1: string; top2: string | null; top3: string | null;
     most_likely: string; value_pick: string | null; dark_horse: string | null; confidence: string; confidence_score: number;
-    decision: string; take: string; pace: { scenario: string; early_speed_count: number } | null;
+    decision: string; take: string; pace: { scenario: string; early_speed_count: number; simulation?: PaceSimulation } | null;
     data_notes: { unavailable: string[]; coverage?: { runners: number; factors: Record<string, number> }; odds_basis: string; odds_as_of?: string | null; watch?: Watch[];
       news_events?: NewsEvent[] } | null;
   };
@@ -98,6 +105,8 @@ type RaceResp = {
   supplemental?: null | { source: string; finishers: { horse_name: string; finish_position: number }[] };
   sportStats?: null | { surface?: string; distance?: string };
   grade: null | { top1_finish: number | null; winner_rank: number | null; status: string };
+  runnerDiagnostics?: null | { matched_runners: number; unresolved_runners: number; complete_field: boolean;
+    mean_finish_error?: number; top_pick?: { expected_finish: number; finish: number } };
   docNotes?: DocNote[];
 };
 type DocNote = { id: number; document_id: number; program_number: string | null; horse_name: string | null; kind: string; text: string; filename: string; uploaded_at: string };
@@ -138,6 +147,64 @@ function HorseProfile({ factors }: { factors: string[] }) {
       ) : <p className="small muted">Profile pending the next prediction refresh.</p>}
     </div>
   );
+}
+
+function PaceMap({ simulation, picks }: { simulation: PaceSimulation; picks: Pick[] }) {
+  const horses = new Map(picks.map((pick) => [pick.program_number, pick]));
+  const { runners, scenarios } = simulation;
+  return <section className="card" aria-labelledby="pace-map-heading">
+    <h2 id="pace-map-heading">Projected Pace Map</h2>
+    <p className="muted small">Projected from first-call positions for {runners.length} of {simulation.field_size} runners. Shorter bars indicate a position closer to the lead.</p>
+    <ul className="pace-map">
+      {runners.map((runner) => <li key={runner.program_number}>
+        <span><HorseNumber number={runner.program_number} /> {horses.get(runner.program_number)?.horse_name}</span>
+        <span className="pace-track" aria-hidden="true"><span style={{ width: pct(runner.early_position) }} /></span>
+        <span className="muted small">{pct(runner.early_position)} of field · {runner.calls} {runner.calls === 1 ? "call" : "calls"}</span>
+      </li>)}
+    </ul>
+    {scenarios && <details>
+      <summary>Slow and hot pace scenarios</summary>
+      <p className="muted small">{simulation.simulations.toLocaleString()} simulated finishes per scenario. These hypothetical pace changes leave the recorded picks as issued.</p>
+      <div className="table-wrap"><table className="data compact">
+        <thead><tr><th scope="col">Horse</th><th scope="col" className="num">Recorded win</th><th scope="col" className="num">Slow pace</th><th scope="col" className="num">Hot pace</th></tr></thead>
+        <tbody>{picks.map((pick) => <tr key={pick.program_number}>
+          <th scope="row">{pick.horse_name}</th><td className="num">{pct(pick.win_prob)}</td>
+          <td className="num">{pct(scenarios.slow.runners[pick.program_number]?.win)}</td>
+          <td className="num">{pct(scenarios.hot.runners[pick.program_number]?.win)}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <p className="muted small">
+        Most frequent simulated exacta · slow {scenarios.slow.most_frequent_exacta.join("–")} ({pct(scenarios.slow.exacta_frequency)})
+        {" · hot "}{scenarios.hot.most_frequent_exacta.join("–")} ({pct(scenarios.hot.exacta_frequency)})
+      </p>
+    </details>}
+  </section>;
+}
+
+function RecordedMarket({ id, predictionId }: { id: string; predictionId: number }) {
+  const [opened, setOpened] = useState(false);
+  const { data, error } = useApi<{ market: MarketHistory | null }>(
+    opened ? `/api/race/${encodeURIComponent(id)}/market?prediction=${predictionId}` : null,
+  );
+  const market = data?.market;
+  return <details className="card" onToggle={(event) => { if (event.currentTarget.open) setOpened(true); }}>
+    <summary>Recorded Market Movement</summary>
+    {error && <ErrorBox error={error} />}
+    {opened && !data && !error && <Loading />}
+    {data && !market && <p className="muted small">No complete tote read was recorded for this field before the selected prediction.</p>}
+    {market && <>
+      <p className="muted small">First complete recorded line {stamp(market.opening_at)} · Latest {stamp(market.latest_at)}.
+        Implied probabilities are normalized over the field. Pari-mutuel odds can change until wagering closes.</p>
+      <div className="table-wrap"><table className="data compact">
+        <thead><tr><th scope="col">Horse</th><th scope="col" className="num">First odds</th><th scope="col" className="num">Latest odds</th><th scope="col" className="num">Implied win change</th></tr></thead>
+        <tbody>{market.runners.map((runner) => <tr key={runner.program_number}>
+          <th scope="row"><HorseNumber number={runner.program_number} /> {runner.horse_name}</th>
+          <td className="num">{odds(runner.opening_odds)}</td><td className="num">{odds(runner.latest_odds)}</td>
+          <td className="num">{((runner.latest_probability - runner.opening_probability) * 100).toFixed(1)} pp</td>
+        </tr>)}</tbody>
+      </table></div>
+    </>}
+  </details>;
 }
 
 export function Race({ id }: { id: string }) {
@@ -200,6 +267,9 @@ export function Race({ id }: { id: string }) {
             <div><span>Decision</span><b><Decision d={p.decision} /></b></div>
             <div><span>Projected pace</span><b>{p.pace ? `${p.pace.scenario} (${p.pace.early_speed_count} early)` : <span className="muted">Unavailable — no running-position data</span>}</b></div>
           </section>
+
+          {p.pace?.simulation && <PaceMap simulation={p.pace.simulation} picks={picks} />}
+          <RecordedMarket key={p.prediction_id} id={id} predictionId={p.prediction_id} />
 
           <section className="card">
             <h2>Racing Form</h2>
@@ -441,6 +511,15 @@ export function Race({ id }: { id: string }) {
       {results.length > 0 && (
         <section className="card">
           <h2>Official Results</h2>
+          {data.runnerDiagnostics?.top_pick && <p className="small">
+            Locked top pick · projected finish {data.runnerDiagnostics.top_pick.expected_finish.toFixed(1)}
+            {" · official finish "}{ordinal(data.runnerDiagnostics.top_pick.finish)}.
+            {data.runnerDiagnostics.mean_finish_error != null &&
+              <> Field average absolute error {data.runnerDiagnostics.mean_finish_error.toFixed(2)} positions.</>}
+          </p>}
+          {data.runnerDiagnostics && !data.runnerDiagnostics.complete_field && <p className="muted small">
+            Matched {data.runnerDiagnostics.matched_runners} runners to the locked prediction. Full-field scoring requires a complete official match.
+          </p>}
           {data.grade && (
             <p>
               Rein Man's top pick finished <b>{data.grade.top1_finish ? ordinal(data.grade.top1_finish) : "unplaced"}</b>

@@ -33,23 +33,39 @@ def market_odds(s: RaceSample) -> np.ndarray | None:
     return ml if np.all(np.isfinite(ml)) else None
 
 
+def win_log_loss(probabilities, winners):
+    """Cross-entropy against a unit outcome divided evenly among dead-heat winners."""
+    return float(-np.log(np.clip(probabilities[winners], 1e-12, 1.0)).mean())
+
+
 def evaluate(model, samples: list[RaceSample]) -> dict:
-    lls, briers, hits, ece_acc = [], [], 0, np.zeros((10, 3))
-    for s in samples:
-        p, _ = model.predict(s.X, market_odds(s))
+    return evaluate_predictions((sample, model.predict(sample.X, market_odds(sample))[0]) for sample in samples)
+
+
+def evaluate_predictions(predictions) -> dict:
+    lls, briers, reciprocal_ranks = [], [], []
+    hits = top_three = 0
+    ece_acc = np.zeros((10, 3))
+    for s, p in predictions:
         win = (s.finish == 1).astype(float)
         if win.sum() == 0:
             continue
-        lls.append(-math.log(max(float((p * win).sum() / win.sum()), 1e-12)))
+        lls.append(win_log_loss(p, win.astype(bool)))
         briers.append(float(((p - win / win.sum()) ** 2).sum()))
-        hits += int(win[int(np.argmax(p))] == 1)
+        order = np.argsort(-p, kind="stable")
+        winner_rank = int(np.flatnonzero(win[order])[0]) + 1
+        hits += int(winner_rank == 1)
+        top_three += int(winner_rank <= 3)
+        reciprocal_ranks.append(1.0 / winner_rank)
         for pi, wi in zip(p, win / win.sum()):
             b = min(9, int(pi * 10))
             ece_acc[b] += (pi, wi, 1)
     n = len(lls)
     ece = float(sum(abs(a[0] - a[1]) for a in ece_acc if a[2]) / max(1, ece_acc[:, 2].sum()))
     return {"races": n, "log_loss": float(np.mean(lls)) if n else None, "brier": float(np.mean(briers)) if n else None,
-            "top_pick_win_pct": hits / n if n else None, "ece": ece, "per_race_ll": lls}
+            "top_pick_win_pct": hits / n if n else None, "top_three_win_pct": top_three / n if n else None,
+            "mean_reciprocal_rank": float(np.mean(reciprocal_ranks)) if n else None,
+            "ece": ece if n else None, "per_race_ll": lls}
 
 
 def paired_bootstrap(a: list[float], b: list[float], n_boot: int = 2000, seed: int = 11) -> tuple[float, float, float]:
@@ -57,6 +73,20 @@ def paired_bootstrap(a: list[float], b: list[float], n_boot: int = 2000, seed: i
     rng = np.random.default_rng(seed)
     means = [float(d[rng.integers(0, len(d), len(d))].mean()) for _ in range(n_boot)]
     return float(d.mean()), float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
+def paired_date_bootstrap(a, b, dates, n_boot=2000, seed=11):
+    """Resample whole race dates so same-day races stay together."""
+    if len(a) != len(b) or len(a) != len(dates) or not dates:
+        raise ValueError("Paired evaluation must cover the same races")
+    by_date = {}
+    for x, y, day in zip(a, b, dates):
+        by_date.setdefault(day, []).append(x - y)
+    sums = np.array([sum(group) for group in by_date.values()])
+    sizes = np.array([len(group) for group in by_date.values()])
+    draws = np.random.default_rng(seed).integers(len(sums), size=(n_boot, len(sums)))
+    means = sums[draws].sum(axis=1) / sizes[draws].sum(axis=1)
+    return float(sums.sum() / sizes.sum()), *map(float, np.percentile(means, [2.5, 97.5]))
 
 
 def split(samples: list[RaceSample], valid_frac=0.15, test_frac=0.15):
@@ -98,6 +128,7 @@ def fit_candidate(train: list[RaceSample], valid: list[RaceSample]) -> tuple[Ens
 MIN_ROLLBACK_RACES = 100
 MIN_ROLLBACK_DAYS = 3
 MIN_ROLLBACK_LOG_LOSS_GAIN = 0.01
+MIN_TEST_DAYS = 3
 MIN_RACE_DAYS = 10  # spread over enough days that the test set is not one afternoon
 
 
@@ -127,9 +158,11 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
         "WHERE kind='ensemble' AND train_window GLOB '*; test ????-??-??..????-??-??'"
     )
     fresh_test = [sample for sample in test if previous_test_end is None or sample.race_date > previous_test_end]
-    if len(fresh_test) < min_holdout:
+    fresh_days = {sample.race_date for sample in fresh_test}
+    if len(fresh_test) < min_holdout or len(fresh_days) < MIN_TEST_DAYS:
         msg = {"status": "awaiting_fresh_test", **readiness, "previous_test_end": previous_test_end,
-               "fresh_test_races": len(fresh_test), "fresh_test_required": min_holdout}
+               "fresh_test_races": len(fresh_test), "fresh_test_required": min_holdout,
+               "fresh_test_days": len(fresh_days), "fresh_test_days_required": MIN_TEST_DAYS}
         log_event(db, None, "training_skipped", msg)
         return msg
     test = fresh_test
@@ -137,7 +170,8 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     champ_version, champ_model, _ = champion(db)
     cm = evaluate(cand, test)
     hm = evaluate(champ_model, test)
-    diff, lo, hi = paired_bootstrap(cm["per_race_ll"], hm["per_race_ll"])
+    diff, lo, hi = paired_date_bootstrap(
+        cm["per_race_ll"], hm["per_race_ll"], [sample.race_date for sample in test])
     window = f"train {train[0].race_date}..{train[-1].race_date}; valid {valid[0].race_date}..{valid[-1].race_date}; " \
              f"test {test[0].race_date}..{test[-1].race_date}"
     metrics = {k: v for k, v in cm.items() if k != "per_race_ll"}
@@ -150,7 +184,7 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     version = new_version("ensemble")
     register(db, version, "ensemble", artifact, metrics, window)
     evidence = {**readiness, "ll_diff": diff, "ci": [lo, hi], "ece_candidate": cm["ece"], "ece_champion": hm["ece"],
-                "test_races": len(test)}
+                "test_races": len(test), "test_days": len(fresh_days), "bootstrap_unit": "race_date"}
     if hi < 0 and cm["ece"] <= hm["ece"] + 0.01:
         if promote(db, version, evidence, expected_champion=champ_version):
             status = "promoted"
@@ -181,7 +215,8 @@ def evaluate_rollback(db: Database, current: str, current_metrics: dict, test: l
     if previous is None:
         return None
     restored = evaluate(load_model(previous["artifact"]), test)
-    diff, lo, hi = paired_bootstrap(restored["per_race_ll"], current_metrics["per_race_ll"])
+    diff, lo, hi = paired_date_bootstrap(
+        restored["per_race_ll"], current_metrics["per_race_ll"], [sample.race_date for sample in test])
     if hi >= -MIN_ROLLBACK_LOG_LOSS_GAIN or restored["ece"] > current_metrics["ece"] + 0.01:
         return None
     evidence = {"replaced_version": current, "ll_diff": diff, "ci": [lo, hi],

@@ -49,10 +49,19 @@ def position_matrix(p: np.ndarray, depth: int = 3, lambdas=DEFAULT_LAMBDAS) -> n
     n = len(p)
     depth = min(depth, n)
     P = np.zeros((n, depth))
-    for order in itertools.permutations(range(n), depth):
-        q = ordered_prob(p, order, lambdas)
-        for k, i in enumerate(order):
-            P[i, k] += q
+    if not depth:
+        return P
+    # Enumerate the same conditional orders in vectorized batches. A mask keeps
+    # the denominator stable when a near-certain favorite has been removed.
+    orders = np.array(list(itertools.permutations(range(n), depth)))
+    available = np.ones((len(orders), n), dtype=bool)
+    probabilities = np.ones(len(orders))
+    for k, runners in enumerate(orders.T):
+        strengths = _strengths(p, lambdas[min(k, len(lambdas) - 1)])
+        probabilities *= strengths[runners] / np.einsum("ij,j->i", available, strengths)
+        available[np.arange(len(orders)), runners] = False
+    for k, runners in enumerate(orders.T):
+        P[:, k] = np.bincount(runners, weights=probabilities, minlength=n)
     return P
 
 
@@ -84,7 +93,7 @@ def simulate(p: np.ndarray, n_sims: int = 20000, key: str = "", lambdas=DEFAULT_
         s = _strengths(p, lambdas[min(k, len(lambdas) - 1)])[None, :] * avail
         cs = np.cumsum(s, axis=1)
         u = rng.random(n_sims) * cs[:, -1]
-        pick = (cs < u[:, None]).sum(axis=1)
+        pick = (cs <= u[:, None]).sum(axis=1)
         pick = np.minimum(pick, n - 1)
         orders[:, k] = pick
         avail[np.arange(n_sims), pick] = False

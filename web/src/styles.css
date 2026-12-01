@@ -683,3 +683,17 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 .infra .spark svg { width: 100%; height: 48px; display: block; border-bottom: 1px solid var(--line); }
 .infra .text-red { color: var(--red); }
 @media (max-width: 760px) { .infra .two-col { grid-template-columns: 1fr; } }
+
+.pace-map { display: grid; gap: .55rem; padding: 0; list-style: none; }
+.pace-map li {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1.2fr) minmax(5rem, 1fr) minmax(8rem, auto);
+  align-items: center;
+  gap: .65rem;
+}
+.pace-track { height: .65rem; border-radius: .3rem; background: var(--cream); border: 1px solid var(--line); }
+.pace-track > span { display: block; height: 100%; border-radius: inherit; background: var(--green-700); }
+@media (max-width: 540px) {
+  .pace-map li { grid-template-columns: minmax(0, 1fr) auto; gap: .2rem .6rem; }
+  .pace-track { grid-column: 1 / -1; grid-row: 2; }
+}

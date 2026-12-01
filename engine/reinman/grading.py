@@ -23,6 +23,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
+from . import postrace
 from .db import Database
 from .ingest import result_name_key, unambiguous_programs
 
@@ -77,8 +78,9 @@ class RaceResult:
         self.official = self.official and all(f["program_number"] for f in self.fin)
         sc_programs = {programs.get(result_name_key(r["horse_name"])) for r in db.query(
             "SELECT horse_name FROM result_scratches WHERE race_id=?", [race_id])}
-        self.scratched = {entry(r["program_number"]) for r in runners
-                          if r["scratched"] or r["program_number"] in sc_programs}
+        self.scratched_programs = {r["program_number"] for r in runners
+                                   if r["scratched"] or r["program_number"] in sc_programs}
+        self.scratched = {entry(program) for program in self.scratched_programs}
         # an entry is only "scratched" if every horse in it was scratched
         live_entries = {entry(r["program_number"]) for r in runners
                         if not (r["scratched"] or r["program_number"] in sc_programs)}
@@ -245,6 +247,9 @@ def grade_all(db: Database) -> dict:
                                for x in live)
             row["status"] = "top1_scratched" if entry(pred["top1"]) in r.scratched else "graded"
             row["details"] = {"winners": sorted(r.winners), "scratched": sorted(r.scratched)}
+            diagnostics = postrace.evaluate(pred, pr, r)
+            if diagnostics is not None:
+                row["details"]["runner_diagnostics"] = diagnostics
         db.insert("grades", row)
         graded += 1
     # wagers from locked predictions
