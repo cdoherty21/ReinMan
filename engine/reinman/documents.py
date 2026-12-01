@@ -37,6 +37,8 @@ from .sources.tracks import canonical_track_code
 from .util import norm_name, now_iso, to_float
 from .wagertypes import normalize_wager_type
 
+from .archive import ArchiveUnavailable  # noqa: E402
+
 log = logging.getLogger("reinman.documents")
 
 MONTHS = {m: i + 1 for i, m in enumerate(
@@ -288,7 +290,14 @@ def _original_bytes(db: Database, doc_id: int) -> bytes | None:
         chunks.extend(bytes.fromhex(row["encoded"]) for row in rows)
         if len(rows) < 3:
             break
-    return b"".join(chunks) if chunks else None
+    if chunks:
+        return b"".join(chunks)
+    # Released to the private R2 archive: fetch it through the Worker (raises
+    # ArchiveUnavailable when it cannot, so the document waits instead of losing its layout).
+    from . import archive
+    if archive.is_archived(db, doc_id):
+        return archive.fetch_original(doc_id)
+    return None
 
 
 def _replace_text(db: Database, doc_id: int, text: str) -> None:
@@ -511,6 +520,10 @@ def process_pending(db: Database, limit: int = 20, touched: set[str] | None = No
                 touched.update(summary.get("races_linked") or [])
                 touched.update(summary.get("race_cards_imported") or [])
             done += 1
+        except ArchiveUnavailable as stop:
+            # The original is archived but unreachable right now: leave the document pending.
+            log.warning("document %s waits for its archived original: %s", doc["id"], stop)
+            return {"processed": done, "errors": errors, "deferred": f"archived original unavailable: {stop}"}
         except quota.Deferred as stop:
             # Out of today's write budget: the document stays pending and resumes next
             # run, skipping whatever it already stored.

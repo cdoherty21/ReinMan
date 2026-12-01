@@ -21,6 +21,9 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Private archive for original uploads (Standard storage, no r2.dev or custom domain).
+  // Every R2 operation goes through the free-tier guard in src/archive.ts.
+  "r2_buckets": [{ "binding": "ARCHIVE", "bucket_name": "rein-man-archive" }],
   // Every 5 minutes: lock final pre-post selections and, when the card calls for it, start
   // the GitHub Actions "monitor" workflow (worker/src/schedule.ts: just before posts, a
   // warm-up before the first race, results sweeps). MONITOR_MIN_GAP_MIN spaces pre-post

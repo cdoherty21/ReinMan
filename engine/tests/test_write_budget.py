@@ -455,3 +455,17 @@ def test_integration_health_reports_dated_requests(db, monkeypatch):
         {"date": day, "requests": 2, "matched": 1, "unmatched": 0, "conflicts": 0}
         for day in ("2026-11-29", "2026-11-30")
     ]
+
+
+def test_r2_reconcile_and_archive_migration_rewrite_nothing(db):
+    """New write paths (migration 0106): an identical second run writes 0 rows."""
+    from datetime import datetime, timezone
+    from reinman import archive
+    from test_archive import FakeWorker, _docs, _measure
+    now = datetime(2026, 12, 1, 12, tzinfo=timezone.utc)
+    archive.reconcile(db, now=now, measure=_measure())
+    assert _writes(db, lambda: archive.reconcile(db, now=now, measure=_measure())) == 0
+    _docs(db)
+    worker = FakeWorker(db)
+    archive.migrate_originals(db, worker=worker)
+    assert _writes(db, lambda: archive.migrate_originals(db, worker=worker)) == 0

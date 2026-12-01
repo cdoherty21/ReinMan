@@ -15,6 +15,8 @@ every write path respects the daily write budget (``quota``, docs/D1_BUDGET.md).
     reinman source-check --date D    validate the live source against adapter assumptions
     reinman canonicalize-people      one-time: rewrite stored jockey/trainer ids from names
     reinman d1-usage                 READ-ONLY: D1 rows written today (Cloudflare-measured and per job)
+    reinman r2-reconcile             record Cloudflare's measured R2 usage (the archive guard needs it)
+    reinman archive-originals        copy verified originals from D1 to the private R2 archive
 """
 from __future__ import annotations
 
@@ -436,7 +438,7 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for c in ("init", "monitor", "lock", "grade", "stats", "backtest", "documents-ready", "news",
               "canonicalize-people", "d1-usage", "stables-refresh", "free-pp-collect",
-              "exclude-non-races", "settle-resulted-races"):
+              "exclude-non-races", "settle-resulted-races", "r2-reconcile"):
         sub.add_parser(c)
     for c in ("daily", "train"):
         sub.add_parser(c).add_argument("--force", action="store_true", help="run even if it ran recently")
@@ -448,6 +450,7 @@ def main(argv=None) -> int:
     s.add_argument("--id", type=int, default=None)
     s.add_argument("--grep", default=None, help="only show lines around matches of this regex")
     s.add_argument("--max-chars", type=int, default=60000)
+    sub.add_parser("archive-originals").add_argument("--limit", type=int, default=60)
     s = sub.add_parser("backfill")
     s.add_argument("--start", required=True)
     s.add_argument("--end", required=True)
@@ -480,7 +483,12 @@ def main(argv=None) -> int:
         return 0
     ensure_baseline(db)
     d = getattr(a, "date", None) or today()
-    from . import free_pp
+    from . import archive, free_pp
+    if a.cmd == "r2-reconcile":
+        out = job(db, "r2_reconcile", archive.reconcile, db)
+        print(json.dumps(out, indent=2, default=str))
+        # Fail the run at 90% so GitHub emails the owner; the Worker pauses R2 at 100%.
+        return 1 if out["percent_of_safety_limit"] >= 90 or out["public_access"] == "public" else 0
     fn = {
         "monitor": lambda: monitor(db),
         "free-pp-collect": lambda: bulk(db, "free-pp-collect", lambda: job(db, "free_pp_collect", free_pp.collect, db, quiet=True)),
@@ -505,6 +513,8 @@ def main(argv=None) -> int:
                                                            lambda: train.train_and_maybe_promote(db))),
         "backtest": lambda: bulk(db, "backtest", lambda: job(db, "backtest", backtest.run, db)),
         "backfill": lambda: bulk(db, "backfill", lambda: backfill(db, a.start, a.end)),
+        "archive-originals": lambda: bulk(db, "archive-originals", lambda: job(
+            db, "archive_originals", archive.migrate_originals, db, getattr(a, "limit", 60))),
         "import": lambda: bulk(db, "import", lambda: job(db, "import", do_import, db, a.path)),
         "import-otb": lambda: job(db, "import_otb", do_import_otb, db, a.path, a.track, d, a.race, a.evening),
         "source": lambda: get_source(a.name).capabilities,
