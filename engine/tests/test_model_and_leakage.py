@@ -225,3 +225,30 @@ def test_backtest_excludes_winners_without_payoffs():
     backtest._bet(record, "3", {"3": 10.0}, {"2", "3"})
     backtest._bet(record, "1", {}, {"2", "3"})
     assert record == {"n": 2, "unpriced": 1, "wagered": 4.0, "returned": 10.0}
+
+
+def test_published_picks_cannot_change_handicapping_features():
+    import json
+    from reinman.features import HistoryBuilder, featurize_race
+
+    race = {"race_id": "AQU-20261130-1", "race_date": "2026-11-30", "track_id": "AQU"}
+    runners = [{"horse_id": str(i), "program_number": str(i), "horse_name": f"Horse {i}", "scratched": 0}
+               for i in range(1, 4)]
+    contaminated = [
+        {**runner, "extra": json.dumps({"suggested_picks": ["3", "1"], "consensus_rank": i,
+                                      "recommended_wager": "3 to win", "handicapping_tips": ["Horse 3"]})}
+        for i, runner in enumerate(runners)
+    ]
+    original, original_evidence = featurize_race(HistoryBuilder(), race, runners)
+    replay, replay_evidence = featurize_race(HistoryBuilder(), race, contaminated)
+    np.testing.assert_array_equal(original, replay)
+    assert original_evidence == replay_evidence
+
+
+def test_learning_refresh_skips_feature_build_when_official_dates_are_sparse(db, monkeypatch):
+    monkeypatch.setattr(train, "build_dataset", lambda *_: pytest.fail("The cohort cannot qualify"))
+    result = train.refresh(db)
+    assert result["status"] == "insufficient_data"
+    assert result["official_races"] == 0
+    assert result["official_race_days"] == 0
+    assert result["race_days_required"] == train.MIN_RACE_DAYS

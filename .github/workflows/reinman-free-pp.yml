@@ -41,9 +41,9 @@ jobs:
       - run: (command -v pdftotext && command -v tesseract) || (sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr)
       - run: reinman free-pp-collect
         env:
-          FREE_PP_ARCHIVE_DIR: ${{ inputs.archive && 'archives' || '' }}
+          FREE_PP_ARCHIVE_DIR: ${{ inputs.archive && github.event.repository.private && 'archives' || '' }}
       - uses: actions/upload-artifact@v4
-        if: inputs.archive == true
+        if: inputs.archive == true && github.event.repository.private == true
         with:
           name: free-pp-archives
           path: engine/archives/*.zip

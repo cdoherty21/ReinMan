@@ -132,11 +132,28 @@ MIN_TEST_DAYS = 3
 MIN_RACE_DAYS = 10  # spread over enough days that the test set is not one afternoon
 
 
-def train_and_maybe_promote(db: Database, end: str | None = None, force_register: bool = False) -> dict:
-    samples = build_dataset(db, end=end)
+def training_thresholds() -> tuple[int, int, int]:
     min_train = min(POLICY.min_train_races, 200)
     min_holdout = min(POLICY.min_valid_races, 50)
-    required = max(math.ceil(min_train / 0.70), math.ceil(min_holdout / 0.15))
+    required = max(math.ceil(min_train / .70), math.ceil(min_holdout / .15))
+    return min_train, min_holdout, required
+
+
+def refresh(db: Database) -> dict:
+    """Skip the historical feature build if even all official cards fall short."""
+    _, _, required = training_thresholds()
+    coverage = db.one("""
+        SELECT COUNT(*) AS official_races, COUNT(DISTINCT race_date) AS official_race_days
+          FROM races WHERE status='official' AND is_cancelled=0
+    """)
+    if coverage["official_races"] >= required and coverage["official_race_days"] >= MIN_RACE_DAYS:
+        return train_and_maybe_promote(db)
+    return {"status": "insufficient_data", **coverage, "required": required,
+            "race_days_required": MIN_RACE_DAYS}
+
+def train_and_maybe_promote(db: Database, end: str | None = None, force_register: bool = False) -> dict:
+    samples = build_dataset(db, end=end)
+    min_train, min_holdout, required = training_thresholds()
     days = len({s.race_date for s in samples})
     readiness = {"races": len(samples), "required": required, "race_days": days,
                  "race_days_required": MIN_RACE_DAYS,

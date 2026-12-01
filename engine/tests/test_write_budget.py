@@ -502,3 +502,44 @@ def test_imported_odds_require_a_fresh_observation_too(db):
     notes = json.loads(db.scalar("SELECT data_notes FROM predictions"))
     assert notes["odds_basis"] == "morning_line"
     assert db.scalar("SELECT COUNT(*) FROM prediction_runners WHERE odds_source='live'") == 0
+
+
+def test_reimported_chart_does_not_rewrite_observations(db):
+    from pathlib import Path
+
+    from reinman import charts
+
+    chart = (Path(__file__).parent / "fixtures" / "equibase_chart_prx_20261123.txt").read_text()
+    assert _writes(db, lambda: charts.apply(db, chart)) > 0
+    assert _writes(db, lambda: charts.apply(db, chart)) == 0
+
+
+def test_free_pp_does_not_repeat_unchanged_work_within_cooldown(db, monkeypatch):
+    from email.message import Message
+
+    from reinman import free_pp
+
+    url = "https://example.com/form"
+    requests = []
+    headers = Message()
+    headers["ETag"] = '"fixture"'
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "0")
+    monkeypatch.delenv("FIRECRAWL_API_KEY", raising=False)
+    monkeypatch.setattr(free_pp.time, "sleep", lambda _: None)
+
+    def fetch(uri, limit=free_pp.MAX_BYTES, validators=None):
+        requests.append((uri, validators))
+        if uri.endswith("robots.txt"):
+            return b"User-agent: *\nAllow: /", "text/plain", Message()
+        if validators:
+            return None, None, headers
+        return b"<p>Index</p>", "text/html", headers
+
+    monkeypatch.setattr(free_pp, "get", fetch)
+    free_pp.collect(db, {url: "Permission fixture"})
+    assert _writes(db, lambda: free_pp.collect(db, {url: "Permission fixture"})) == 0
+    assert len(requests) == 2
+    db.execute("UPDATE free_pp_urls SET checked_at='2020-01-01' WHERE url=?", [url])
+    free_pp.collect(db, {url: "Permission fixture"})
+    assert requests[-1] == (url, {"If-None-Match": '"fixture"'})
+    assert db.scalar("SELECT COUNT(*) FROM documents") == 0

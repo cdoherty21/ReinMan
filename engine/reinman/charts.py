@@ -259,7 +259,20 @@ def apply(db: Database, text: str, filename: str | None = None, document_id: int
                  "track_id": race["track_id"], "race_number": race["race_number"],
                  "horse_name": ln["horse_name"], "data": json.dumps(ln["data"]),
                  "document_id": document_id, "added_at": now_iso()} for ln in race["lines"]]
-        db.upsert_many("chart_lines", rows, key=["horse_key", "race_date", "track_id", "race_number"])
+        key = ["horse_key", "race_date", "track_id", "race_number"]
+        existing = {tuple(row[k] for k in key): row for row in db.query(
+            "SELECT * FROM chart_lines WHERE horse_key IN (SELECT value FROM json_each(?)) "
+            "AND race_date=? AND track_id=? AND race_number=?",
+            [json.dumps([row["horse_key"] for row in rows]),
+             race["race_date"], race["track_id"], race["race_number"]],
+        )} if rows else {}
+        for row in rows:
+            old = existing.get(tuple(row[k] for k in key))
+            if old and old["data"] == row["data"]:
+                row["document_id"] = old["document_id"] or document_id
+            elif old and document_id is None:
+                row["document_id"] = old["document_id"]
+        db.sync("chart_lines", rows, key, existing=existing, ignore=("added_at",))
         lines += len(rows)
         if not race["settled"] or not _card_matches(db, rid, race["result"]["finishers"]):
             skipped.append(rid)
@@ -270,15 +283,20 @@ def apply(db: Database, text: str, filename: str | None = None, document_id: int
         res = race["result"]
         db.execute("UPDATE results SET winning_time=COALESCE(winning_time, ?), "
                    "fractions=CASE WHEN fractions IS NULL OR fractions IN ('', '[]') THEN ? ELSE fractions END, "
-                   "track_condition=COALESCE(track_condition, ?) WHERE race_id=?",
-                   [res["winning_time"], json.dumps(res["fractions"]), res["track_condition"], rid])
+                   "track_condition=COALESCE(track_condition, ?) WHERE race_id=? "
+                   "AND ((winning_time IS NULL AND ? IS NOT NULL) "
+                   "OR ((fractions IS NULL OR fractions IN ('', '[]')) AND ?!='[]') "
+                   "OR (track_condition IS NULL AND ? IS NOT NULL))",
+                   [res["winning_time"], json.dumps(res["fractions"]), res["track_condition"], rid,
+                    res["winning_time"], json.dumps(res["fractions"]), res["track_condition"]])
     return {"chart_races": len(races), "races_linked": linked, "results_added": len(official),
             "chart_lines": lines, "skipped": skipped}
 
 
-def load_lines(db: Database) -> dict[str, list[dict]]:
+def load_lines(db: Database, *, ensure: bool = True) -> dict[str, list[dict]]:
     """horse_key -> chart lines, for the feature builder (which filters by date)."""
-    ensure_table(db)
+    if ensure:
+        ensure_table(db)
     out: dict[str, list[dict]] = {}
     for row in db.query("SELECT horse_key, data, document_id FROM chart_lines"):
         out.setdefault(row["horse_key"], []).append(dict(json.loads(row["data"]), document_id=row["document_id"]))

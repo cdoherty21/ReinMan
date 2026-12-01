@@ -3,6 +3,11 @@
 name: reinman-usage
 on:
   workflow_dispatch:
+    inputs:
+      intelligence:
+        description: Report racing coverage, archive totals, and learning readiness
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -22,10 +27,14 @@ jobs:
       - uses: actions/setup-python@v6
         with: { python-version: "3.12", cache: pip, cache-dependency-path: engine/pyproject.toml }
       - run: pip install -e .
-      - run: reinman d1-usage
+      - if: inputs.intelligence
+        run: reinman audit-intelligence
+      - if: '!inputs.intelligence'
+        run: reinman d1-usage
       # READ-ONLY: GitHub Actions minutes over the last 7 days, per workflow. Linux jobs are
       # billed per job, rounded up to the whole minute (private repositories).
       - name: Actions minutes (last 7 days)
+        if: '!inputs.intelligence'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
