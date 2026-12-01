@@ -208,11 +208,24 @@ function AccountMenu() {
     <div className="account-menu" ref={ref} onClick={(e) => e.stopPropagation()}
       onMouseEnter={() => hoverable.current && setOpen(true)} onMouseLeave={() => hoverable.current && setOpen(false)}>
       <button type="button" className="account-toggle" aria-label="Account menu" aria-haspopup="menu" aria-expanded={open}
-        onClick={() => setOpen((v) => (hoverable.current ? true : !v))}>Account ▾</button>
+        onClick={() => setOpen((v) => (hoverable.current ? true : !v))}>Account <svg className="chev" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d={open ? "M2.5 7.5 6 4l3.5 3.5" : "M2.5 4.5 6 8l3.5-3.5"} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
       {open && (
         <div className="account-options" role="menu">
-          <span onClick={() => setOpen(false)}><Link to="/settings" className="account-setting">Settings</Link></span>
-          <button className="logout" onClick={async () => { setOpen(false); await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {}); window.dispatchEvent(new Event("reinman:logout")); }}>Sign out</button>
+          <span onClick={() => setOpen(false)} style={{ display: "contents" }}>
+            <Link to="/settings" className="account-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+              </svg>
+              Settings
+            </Link>
+          </span>
+          <div className="account-sep" role="separator" />
+          <button type="button" role="menuitem" className="account-item signout" onClick={async () => { setOpen(false); await api("/api/logout", { method: "POST", body: "{}" }).catch(() => {}); window.dispatchEvent(new Event("reinman:logout")); }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="M16 17l5-5-5-5" /><path d="M21 12H9" />
+            </svg>
+            Sign out
+          </button>
         </div>
       )}
     </div>
