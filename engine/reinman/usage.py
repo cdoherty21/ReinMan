@@ -26,6 +26,7 @@ from .db import Database
 log = logging.getLogger(__name__)
 
 DAILY_LIMIT = 100_000          # Cloudflare D1 free tier, rows written per day, account-wide
+DAILY_READ_LIMIT = 5_000_000    # account-wide, same UTC reset
 GRAPHQL = "https://api.cloudflare.com/client/v4/graphql"
 
 
@@ -59,15 +60,17 @@ def account_usage(account_id: str, token: str, days: int = 3) -> dict:
         pass
     by_day: dict[str, dict] = {}
     for g in groups:
-        day = by_day.setdefault(g["dimensions"]["date"], {"rows_written": 0, "databases": {}})
+        day = by_day.setdefault(g["dimensions"]["date"], {"rows_written": 0, "rows_read": 0, "databases": {}})
         db = names.get(g["dimensions"]["databaseId"], g["dimensions"]["databaseId"])
         day["rows_written"] += g["sum"]["rowsWritten"]
+        day["rows_read"] += g["sum"]["rowsRead"]
         entry = day["databases"].setdefault(db, {"rows_written": 0, "rows_read": 0, "write_queries": 0})
         entry["rows_written"] += g["sum"]["rowsWritten"]
         entry["rows_read"] += g["sum"]["rowsRead"]
         entry["write_queries"] += g["sum"]["writeQueries"]
     for day in by_day.values():
         day["pct_of_free_tier"] = round(100 * day["rows_written"] / DAILY_LIMIT, 1)
+        day["read_pct_of_free_tier"] = round(100 * day["rows_read"] / DAILY_READ_LIMIT, 1)
     return {"available": True, "source": "Cloudflare GraphQL analytics (measured)", "days": by_day}
 
 

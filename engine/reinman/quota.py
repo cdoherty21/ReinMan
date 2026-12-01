@@ -1,4 +1,4 @@
-"""Daily D1 write budget: how much of Cloudflare's free tier is used, and what may run.
+"""Daily D1 read and write budget: how much of Cloudflare's free tier is used, and what may run.
 
 Cloudflare's free tier allows 100,000 rows written per day, account-wide, reset at
 00:00 UTC; past it, every write fails until the reset. Rein Man aims for well under
@@ -35,7 +35,7 @@ import time
 from datetime import datetime, timezone
 
 from .db import Database
-from .usage import DAILY_LIMIT, account_usage
+from .usage import DAILY_LIMIT, DAILY_READ_LIMIT, account_usage
 
 log = logging.getLogger(__name__)
 
@@ -63,19 +63,30 @@ def status(db: Database, refresh: bool = False) -> dict:
     per process; this process's own writes since then are added on top."""
     day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     override = os.environ.get("REINMAN_QUOTA_USED")  # tests and drills: pretend this many rows are used
+    read_override = os.environ.get("REINMAN_READ_QUOTA_USED")
     if override:
         used, source = int(override), "override (REINMAN_QUOTA_USED)"
+        read_used = db.rows_read
+        read_source = "process only (account usage unknown)"
     else:
         c = _cache.get(id(db))
         if refresh or not c or c["db"] is not db or c["day"] != day or time.time() - c["at"] > 300:
             c = _cache[id(db)] = {"db": db, "day": day, "at": time.time(), "base": _measure(db, day),
-                                  "mark": db.rows_written}
+                                  "mark": db.rows_written, "read_mark": db.rows_read}
         base = c["base"]
         used = base["rows"] + max(0, db.rows_written - c["mark"])
         source = base["source"]
-    pct = used / DAILY_LIMIT
+        read_used = (base["reads"] + max(0, db.rows_read - c["read_mark"])
+                     if base["reads"] is not None else db.rows_read)
+        read_source = (source if base["reads"] is not None else "process only (account usage unknown)")
+    if read_override is not None:
+        read_used, read_source = int(read_override) + db.rows_read, "override + process reads"
+    write_pct, read_pct = used / DAILY_LIMIT, read_used / DAILY_READ_LIMIT
+    pct = max(write_pct, read_pct)
     return {"date": day, "rows_written": used, "limit": DAILY_LIMIT, "pct": round(100 * pct, 1),
-            "level": _level(pct), "source": source}
+            "write_pct": round(100 * write_pct, 1), "rows_read": read_used,
+            "read_limit": DAILY_READ_LIMIT, "read_pct": round(100 * read_pct, 1),
+            "read_source": read_source, "level": _level(pct), "source": source}
 
 
 def _measure(db: Database, day: str) -> dict:
@@ -84,7 +95,9 @@ def _measure(db: Database, day: str) -> dict:
     if account and token:
         cf = account_usage(account, token, days=1)
         if cf.get("available"):
-            return {"rows": int((cf["days"].get(day) or {}).get("rows_written", 0)),
+            totals = cf["days"].get(day) or {}
+            return {"rows": int(totals.get("rows_written", 0)),
+                    "reads": int(totals["rows_read"]) if "rows_read" in totals else (0 if not totals else None),
                     "source": "measured: Cloudflare analytics (account-wide)"}
         log.warning("Cloudflare analytics unavailable: %s", cf.get("error"))
     try:
@@ -92,7 +105,7 @@ def _measure(db: Database, day: str) -> dict:
     except Exception:  # noqa: BLE001 — before migration 0101
         rows = 0
     hour = datetime.now(timezone.utc).hour + 1
-    return {"rows": rows + WORKER_ALLOWANCE * hour // 24,
+    return {"rows": rows + WORKER_ALLOWANCE * hour // 24, "reads": None,
             "source": "measured: engine rows_written today + estimated Worker allowance"}
 
 

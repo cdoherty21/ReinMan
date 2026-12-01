@@ -1,0 +1,5 @@
+# D1 read budget
+
+Incident 2026-12-01: 5.28M ReinMan reads, only 9,669 writes. Cron lock scan alone used 1.86M reads. The free limits are account-wide, reset 00:00 UTC. The Worker checks only the preceding 24 hours; daily engine locking recovers older complete snapshots, retaining strict pre-post and completeness checks. Indexed post time and job history reduce scans. No data is deleted.
+
+Engine quota uses the larger utilization of read or write allowance, using account analytics when available, plus process-local measured reads since the sample. If analytics are unavailable, read usage is explicitly a process-only lower bound. Background work defers at 65%, bulk at 85%, history prediction refresh at 90%, and monitor/daily start defers at 95% read usage. This is a soft budget, not a hard Cloudflare-wide cap: delayed telemetry, overlapping workers, interactive reads and single large queries can overshoot. Verify with Cloudflare query analytics after deployment and tune remaining historical/statistics queries independently. No paid plan changes.

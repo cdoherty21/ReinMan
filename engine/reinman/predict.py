@@ -313,12 +313,15 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
                  only_changed: bool = False, fresh: dict | None = None, scope: dict | None = None) -> dict:
     """Analyze every upcoming race on ``race_date``; record new snapshots."""
     now = now_iso()
+    races = db.query("SELECT * FROM races WHERE race_date=? AND is_cancelled=0 AND status='scheduled' "
+                     "AND post_time IS NOT NULL AND post_time > ? ORDER BY track_id, race_number", [race_date, now])
+    if not races:
+        return {"model_version": None, "races_analyzed": 0, "snapshots_written": 0,
+                "unchanged_not_stored": 0, "held_for_quota": 0}
     version, model, row = champion(db)
     artifact = json.loads(row["artifact"])
     h = build_history(db, race_date)
     h.news = news.recent(db, now)
-    races = db.query("SELECT * FROM races WHERE race_date=? AND is_cancelled=0 AND status='scheduled' "
-                     "AND post_time IS NOT NULL AND post_time > ? ORDER BY track_id, race_number", [race_date, now])
     runners = defaultdict(list)
     for r in db.query("SELECT ru.* FROM runners ru JOIN races ra ON ra.race_id=ru.race_id WHERE ra.race_date=? "
                       "ORDER BY ru.post_position, ru.program_number", [race_date]):
@@ -373,11 +376,16 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
             "unchanged_not_stored": len(analyses) - written - held, "held_for_quota": held}
 
 
-def lock_due(db: Database) -> int:
-    """Lock the final pre-post prediction for every race whose post time has passed."""
+def lock_due(db: Database, recent_hours: int | None = None) -> int:
+    """Lock complete pre-post snapshots; daily runs also recover older missed locks."""
     now = now_iso()
-    due = db.query("SELECT r.race_id, r.post_time FROM races r LEFT JOIN locks l ON l.race_id=r.race_id "
-                   "WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ?", [now])
+    sql = ("SELECT r.race_id, r.post_time FROM races r LEFT JOIN locks l ON l.race_id=r.race_id "
+           "WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ?")
+    params = [now]
+    if recent_hours is not None:
+        sql += " AND r.post_time >= strftime('%Y-%m-%dT%H:%M:%fZ', ?, ?)"
+        params.extend([now, f"-{recent_hours} hours"])
+    due = db.query(sql, params)
     n = 0
     for d in due:
         p = db.one("SELECT p.prediction_id FROM predictions p WHERE p.race_id=? AND p.created_at < ? "

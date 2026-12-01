@@ -50,3 +50,25 @@ describe("cron logging (D1 write budget)", () => {
     expect(cronWorthLogging(0, { documents: "dispatch failed" })).toBe(true);
   });
 });
+
+
+import { lockDue } from "./index";
+import { d1, migratedSqlite } from "./d1shim";
+
+describe("bounded prediction lock scan", () => {
+  it("locks only recent complete pre-post predictions, once", async () => {
+    const sqlite = migratedSqlite();
+    const race = sqlite.prepare("INSERT INTO races (race_id,track_id,race_date,race_number,post_time,source) VALUES (?, 'AQU', '2026-12-01', 1, strftime('%Y-%m-%dT%H:%M:%fZ','now',?), 'test')");
+    const pred = sqlite.prepare("INSERT INTO predictions (race_id,model_version,created_at,reason,top1,most_likely,confidence,confidence_score,decision,take,inputs_hash) VALUES (?, 'test', strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days'), 'initial','1','1','Low',0,'pass','test','test')");
+    const runner = sqlite.prepare("INSERT INTO prediction_runners (prediction_id,program_number,horse_name,rank,win_prob,place_prob,show_prob,exp_finish,fair_odds) VALUES (?, '1','Horse',1,1,1,1,1,1)");
+    for (const [id, age] of [["recent", "-1 hour"], ["old", "-2 days"], ["future", "+1 hour"], ["incomplete", "-1 hour"]]) {
+      race.run(id, age);
+      const p = pred.run(id);
+      if (id !== "incomplete") runner.run(p.lastInsertRowid);
+    }
+    expect(await lockDue(d1(sqlite))).toBe(1);
+    expect(await lockDue(d1(sqlite))).toBe(0);
+    expect(sqlite.prepare("SELECT race_id FROM locks").all()).toEqual([{race_id:"recent"}]);
+    sqlite.close();
+  });
+});
