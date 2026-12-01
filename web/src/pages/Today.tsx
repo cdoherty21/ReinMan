@@ -305,14 +305,15 @@ function Outcome({ r }: { r: RaceRow }) {
   if (!r.post_time && r.status === "scheduled") return <span className="muted">Post time pending</span>;
   const scratched = r.grade_status === "top1_scratched"
     || r.runners?.some(horse => horse.program_number === r.top1 && horse.scratched);
-  if (!r.winner && scratched) return <span className="outcome void">Top pick scratched</span>;
+  if (!r.winner && scratched) return <span className="outcome void" title="Rein Man's top pick was scratched">Scratched</span>;
   if (!r.winner) return <span className="muted">{r.locked ? "Locked · awaiting result" : r.top1 ? "Awaiting result" : "No pick made"}</span>;
   const f = r.top1_finish;
   const kind = scratched ? "void" : f === 1 ? "won" : f && f <= 3 ? "placed" : f ? "lost" : "void";
-  const label = scratched ? "Top pick scratched" : f === 1 ? "Won" : f ? `Pick ${ordinal(f)}` : "No pick";
+  const label = scratched ? "Scratched" : f === 1 ? "Won" : f ? `Pick ${ordinal(f)}` : "No pick";
   return (
-    <span>
-      <span className={`outcome ${kind}`}>{label}</span> <span className="muted small">Winner {r.winner.split(",").map(n => <RankedNumber key={n} number={n.trim()} r={r} />)}</span>
+    <span className="result-line">
+      <span className={`outcome ${kind}`} title={scratched ? "Rein Man's top pick was scratched" : undefined}>{label}</span>
+      <span className="muted small winner">Winner {r.winner.split(",").map(n => <RankedNumber key={n} number={n.trim()} r={r} />)}</span>
     </span>
   );
 }
