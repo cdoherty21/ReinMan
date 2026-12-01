@@ -86,8 +86,11 @@ Runs daily (08:41 UTC) or on demand, at most 60 documents per run.
 4. Interrupted runs resume: archived documents are skipped, unverified ones re-checked.
    A guard refusal stops the batch.
 
-Incomplete uploads (status `uploading`, fewer bytes than their recorded size) are never
-migrated or removed. On 2026-12-01 there were two: documents 121 and 233.
+Incomplete uploads (status `uploading`) are never migrated or removed. On 2026-12-01
+there were 25: documents 121 and 233 (partial originals) and 234–256 (text saved, no
+original), all from uploads on 2026-11-27 and 11-28 that stopped part-way. Uploading the
+identical file again completes it under the same document id (after 15 minutes, so an
+upload still in progress is never taken over).
 
 The engine authenticates to the Worker with the workflow's GitHub OIDC token (audience
 `rein-man-archive`; only this repository, only `refs/heads/main`), so no archive
@@ -107,21 +110,13 @@ Worker and the engine read those originals from R2 (`readOriginal`, `_original_b
 
 ## Reclaiming D1 space
 
-D1 has no `VACUUM`. Deleting rows frees pages for D1 to reuse, but the reported database
-size may not shrink. On 2026-12-01 the database reported 210.9 MB while its rows held
-about 122 MB, so about 89 MB were already free pages from earlier deletions.
+Measured on 2026-12-01: releasing the 248 verified originals (80.3 MB) took the reported
+database size from 211.2 MB to 130.5 MB. D1 returned the space on its own; no rebuild
+was needed. (An earlier note here said the size would not shrink. That was wrong.)
 
-The supported way to get a smaller file is to export the database and import it into a
-new D1 database, then point the Worker and the workflows at the new id. That changes the
-`D1_DATABASE_ID` secret and is not done automatically. Steps:
-
-1. Pause imports in Settings; wait for running workflows to finish.
-2. `npx wrangler d1 export rein-man --remote --output=rein-man.sql`
-3. `npx wrangler d1 create rein-man-v2`, then
-   `npx wrangler d1 execute rein-man-v2 --remote --file=rein-man.sql`
-4. Compare row counts table by table between both databases.
-5. Update the `D1_DATABASE_ID` repository secret, redeploy, resume imports.
-6. Keep the old database until the new one has run for a week.
+The remaining 130 MB is mostly extracted document text (18.5 MB), structured racing data
+and indexes. A rebuild by export and import is not expected to save much and is not
+recommended.
 
 ## Manual steps for the owner
 
