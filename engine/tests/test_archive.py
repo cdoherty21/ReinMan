@@ -45,6 +45,9 @@ class FakeWorker:
 
     def __call__(self, method, path, data=None, headers=None):
         self.calls.append((method, path))
+        path, _, query = path.partition("?")
+        if method == "GET":
+            assert query == "from=archive", "verification must read the R2 object, not the D1 copy"
         kind, doc = path.rsplit("/", 2)[-2:]
         doc = int(doc)
         row = self.db.one("SELECT * FROM archive_objects WHERE document_id=?", [doc])
@@ -131,3 +134,17 @@ def test_released_original_is_fetched_from_the_archive_or_the_document_waits(db,
     out = documents.process_pending(db)
     assert "archived original unavailable" in out["deferred"]
     assert db.scalar("SELECT status FROM documents WHERE id=7") == "pending"
+
+
+def test_corrupted_archive_copy_is_never_marked_verified(db):
+    files = _docs(db)
+    worker = FakeWorker(db)
+    real = worker.__call__
+
+    def corrupt(method, path, data=None, headers=None):
+        status, body = real(method, path, data, headers)
+        return (status, b"damaged") if method == "GET" else (status, body)
+    out = archive.migrate_originals(db, worker=corrupt)
+    assert out["verified"] == 0 and len(out["skipped"]) == 2
+    assert db.scalar("SELECT COUNT(*) FROM archive_objects WHERE verified_at IS NOT NULL") == 0
+    assert db.scalar("SELECT COUNT(*) FROM document_file_chunks") == len(files)
