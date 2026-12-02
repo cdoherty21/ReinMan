@@ -62,9 +62,12 @@ describe("bounded prediction lock scan", () => {
     const pred = sqlite.prepare("INSERT INTO predictions (race_id,model_version,created_at,reason,top1,most_likely,confidence,confidence_score,decision,take,inputs_hash) VALUES (?, 'test', strftime('%Y-%m-%dT%H:%M:%fZ','now','-3 days'), 'initial','1','1','Low',0,'pass','test','test')");
     const runner = sqlite.prepare("INSERT INTO prediction_runners (prediction_id,program_number,horse_name,rank,win_prob,place_prob,show_prob,exp_finish,fair_odds) VALUES (?, '1','Horse',1,1,1,1,1,1)");
     for (const [id, age] of [["recent", "-1 hour"], ["old", "-2 days"], ["future", "+1 hour"], ["incomplete", "-1 hour"]]) {
-      race.run(id, age);
+      // The production trigger prohibits inserting predictions after post.
+      // Create the prediction while the race is still upcoming, then move its post.
+      race.run(id, "+1 hour");
       const p = pred.run(id);
       if (id !== "incomplete") runner.run(p.lastInsertRowid);
+      sqlite.prepare("UPDATE races SET post_time=strftime('%Y-%m-%dT%H:%M:%fZ','now',?) WHERE race_id=?").run(age,id);
     }
     expect(await lockDue(d1(sqlite))).toBe(1);
     expect(await lockDue(d1(sqlite))).toBe(0);

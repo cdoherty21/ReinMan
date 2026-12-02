@@ -561,3 +561,34 @@ def test_no_upcoming_races_skips_history_scan(db, monkeypatch):
         raise AssertionError("history scan should not run without upcoming races")
     monkeypatch.setattr(predict, "build_history", forbidden)
     assert predict.predict_date(db, "1900-01-01")["races_analyzed"] == 0
+
+
+def test_d1_rest_budget_fails_closed(monkeypatch):
+    from datetime import datetime, timezone
+    from reinman.db import D1Database, D1BudgetExceeded
+    from reinman import usage
+
+    day = datetime.now(timezone.utc).date().isoformat()
+    monkeypatch.setattr(usage, "account_usage", lambda *a, **k: {
+        "available": True, "days": {day: {"rows_read": 3_499_900, "rows_written": 100}},
+    })
+    remote = D1Database("account", "db", "token")
+    remote._guard_budget()
+    remote.rows_read = 100
+    with pytest.raises(D1BudgetExceeded, match="daily safety"):
+        remote._guard_budget()
+    monkeypatch.setattr(usage, "account_usage", lambda *a, **k: {"available": False})
+    with pytest.raises(D1BudgetExceeded, match="analytics unavailable"):
+        D1Database("account", "db", "token")._guard_budget()
+
+
+def test_d1_rest_per_command_budget(monkeypatch):
+    from reinman.db import D1Database, D1BudgetExceeded
+    from reinman import usage
+
+    monkeypatch.setattr(usage, "account_usage", lambda *a, **k: {"available": True, "days": {}})
+    remote = D1Database("account", "db", "token")
+    remote._guard_budget()
+    remote.rows_read = 600_000
+    with pytest.raises(D1BudgetExceeded, match="per-command"):
+        remote._guard_budget()

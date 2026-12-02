@@ -32,7 +32,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import backtest, documents, grading, ingest, integrations, news, news_events, performance, predict, quota, schedule, stables, train
-from .db import Database, SQLiteDatabase, connect
+from .db import Database, SQLiteDatabase, connect, D1BudgetExceeded
 from .registry import ensure_baseline
 from .sources import configured_sources, get_source
 from .sources.canonical import CanonicalFile
@@ -69,6 +69,9 @@ def job(db: Database, name: str, fn, *a, quiet: bool = False, **k):
     started, before = now_iso(), db.rows_written
     try:
         out = fn(*a, **k)
+    except D1BudgetExceeded:
+        # Logging to D1 after the circuit breaker opens would spend more quota.
+        raise
     except Exception as e:  # noqa: BLE001
         _log_job(db, name, started, "error", traceback.format_exc()[-4000:], db.rows_written - before)
         log.error("%s failed: %s", name, e)
@@ -553,7 +556,16 @@ def main(argv=None) -> int:
     return 0
 
 
+def entrypoint() -> int:
+    try:
+        return main()
+    except D1BudgetExceeded as error:
+        # Nonzero so interrupted jobs are not marked complete or mistaken for success.
+        log.warning("%s", error)
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(entrypoint())
 
 

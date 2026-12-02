@@ -11,6 +11,7 @@ import sqlite3
 import time
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
@@ -179,6 +180,10 @@ class SQLiteDatabase(Database):
         self.conn.executescript(sql)
 
 
+class D1BudgetExceeded(RuntimeError):
+    """Stop before the next D1 statement when the safety budget is exhausted."""
+
+
 class D1Database(Database):
     """Cloudflare D1 via REST: POST /accounts/{acct}/d1/database/{db}/query."""
 
@@ -186,8 +191,51 @@ class D1Database(Database):
         self.url = (f"https://api.cloudflare.com/client/v4/accounts/{account_id}"
                     f"/d1/database/{database_id}/query")
         self.token = api_token
+        self.account_id = account_id
+        self._budget_day = ""
+        self._budget_at = -1.0
+        self._account_reads = self._account_writes = 0
+        self._read_mark = self._write_mark = 0
+
+    def _guard_budget(self) -> None:
+        """Central preflight for every REST query, including manual and bulk jobs.
+        Analytics can lag, so reserve substantial headroom and also cap each process.
+        Do not query D1 to discover its own remaining allowance.
+        """
+        from .usage import account_usage
+
+        day = datetime.now(timezone.utc).date().isoformat()
+        now = time.monotonic()
+        changed_day = day != self._budget_day
+        if changed_day:
+            self._budget_day = day
+            self._budget_at = -1.0
+            self._account_reads = self._account_writes = 0
+            self._read_mark, self._write_mark = self.rows_read, self.rows_written
+        spent_read = self.rows_read - self._read_mark
+        spent_write = self.rows_written - self._write_mark
+        # An individual command must not monopolize the account.
+        if self.rows_read >= 600_000 or self.rows_written >= 20_000:
+            raise D1BudgetExceeded("D1 per-command safety budget reached; resume in a later run")
+        if self._budget_at < 0 or now - self._budget_at >= 60:
+            token = os.environ.get("CLOUDFLARE_ANALYTICS_TOKEN") or self.token
+            measured = account_usage(self.account_id, token, days=1)
+            if not measured.get("available"):
+                raise D1BudgetExceeded("D1 account analytics unavailable; refusing unmetered queries")
+            totals = measured.get("days", {}).get(day, {})
+            if totals and ("rows_read" not in totals or "rows_written" not in totals):
+                raise D1BudgetExceeded("D1 usage metrics incomplete; refusing unmetered queries")
+            # Never let delayed telemetry move the estimated account total backwards.
+            self._account_reads = max(self._account_reads + spent_read, int(totals.get("rows_read", 0)))
+            self._account_writes = max(self._account_writes + spent_write, int(totals.get("rows_written", 0)))
+            self._read_mark, self._write_mark = self.rows_read, self.rows_written
+            self._budget_at = now
+            spent_read = spent_write = 0
+        if self._account_reads + spent_read >= 3_500_000 or self._account_writes + spent_write >= 75_000:
+            raise D1BudgetExceeded("D1 daily safety budget reached; resume after 00:00 UTC")
 
     def _post(self, body: dict) -> list[dict]:
+        self._guard_budget()
         data = json.dumps(body).encode()
         last: Exception | None = None
         for attempt in range(5):
@@ -204,6 +252,8 @@ class D1Database(Database):
                 return payload["result"]
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]
+                if any(word in msg.lower() for word in ("daily limit", "daily row", "quota exceeded", "exceeded the limit", "rows read limit", "rows written limit")):
+                    raise D1BudgetExceeded("Cloudflare rejected a D1 quota request; no retry") from e
                 if e.code in (429, 500, 502, 503, 504):
                     last = RuntimeError(f"D1 HTTP {e.code}: {msg}")
                     time.sleep(2 ** attempt)

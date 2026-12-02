@@ -122,7 +122,7 @@ it("the Worker locks the latest complete prediction when a newer snapshot lacks 
            (2,'lock-fixture','model','2020-01-01T17:30:00Z','fixture','1','1','Low',0,'play','fixture','b','{"expected_wagers":1}');
     INSERT INTO prediction_runners(prediction_id,program_number,horse_name,rank,win_prob,place_prob,show_prob,exp_finish,fair_odds)
     VALUES (1,'1','Alpha',1,0.3,0.5,0.7,2,2.33), (2,'1','Alpha',1,0.3,0.5,0.7,2,2.33);
-    UPDATE races SET post_time='2020-01-01T18:00:00Z' WHERE race_id='lock-fixture';
+    UPDATE races SET post_time=strftime('%Y-%m-%dT%H:%M:%fZ','now','-1 hour') WHERE race_id='lock-fixture';
   `);
   const { lockDue } = await import("./index");
   const db = { prepare: (sql: string) => ({ run: async () => ({ meta: { changes: sqlite.prepare(sql).run().changes } }) }) };
