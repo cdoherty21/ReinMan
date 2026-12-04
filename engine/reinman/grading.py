@@ -23,7 +23,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import postrace
+from . import model_arena, postrace
 from .db import Database
 from .ingest import result_name_key, unambiguous_programs
 
@@ -264,5 +264,6 @@ def grade_all(db: Database) -> dict:
         if g:
             db.insert("wager_grades", {"wager_id": w["wager_id"], **g})
             wg += 1
+    model_arena.settle(db, res)
     return {"predictions_graded": graded, "wagers_graded": wg}
 

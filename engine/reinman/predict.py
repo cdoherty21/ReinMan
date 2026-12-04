@@ -9,8 +9,8 @@ from datetime import timedelta
 import numpy as np
 
 from .config import POLICY
-from . import news, news_events, pace as pace_simulation
-from .db import Database
+from . import model_arena, news, news_events, pace as pace_simulation
+from .db import D1BudgetExceeded, Database
 from .features import build_history, data_coverage, featurize_race, projected_pace
 from .models import Ensemble
 from .probability import odds_array, DEFAULT_LAMBDAS, summarize
@@ -46,7 +46,7 @@ def _latest_pools(db: Database, race_id: str, progs: list[str], since: str, befo
 
 
 def analyze_race(db: Database, h, model_version: str, model, artifact: dict, race: dict,
-                 runners: list[dict], fresh: dict | None = None) -> dict | None:
+                 runners: list[dict], fresh: dict | None = None, *, arena: bool = False) -> dict | None:
     """``fresh`` is this run's tote read ({race_id: {"read_at", "odds", "pools"}}, from
     ``ingest.store_card``). Live odds count only when read within 5 minutes; the read is
     used whole even where a small move was not stored."""
@@ -153,6 +153,7 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
                                "events": [(e["program_number"], e["kind"], e["url"], e["confirmed"]) for e in events]})
     return {"race": race, "selection": sel, "runners": runner_rows, "wagers": wagers, "p": p, "q": q,
             "progs": progs, "pace": pace, "inputs_hash": inputs_hash,
+            **({"market": market, "features": X} if arena else {}),
             "early_calls": early_calls, "lambdas": lambdas,
             "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage},
                            "odds_basis": "live" if market is live_odds else
@@ -326,11 +327,20 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
     for r in db.query("SELECT ru.* FROM runners ru JOIN races ra ON ra.race_id=ru.race_id WHERE ra.race_date=? "
                       "ORDER BY ru.post_position, ru.program_number", [race_date]):
         runners[r["race_id"]].append(r)
+    arena_ids, arena_models = set(), []
+    try:
+        if model_arena.enabled(db):
+            arena_ids = model_arena.eligible(db, race_date, now)
+            if arena_ids:
+                arena_models = model_arena.challengers(db, version)
+    except D1BudgetExceeded:
+        log.warning("Arena capture deferred: D1 reserve")
     analyses: dict[str, dict] = {}
     for race in races:
         if only_changed and changed is not None and race["race_id"] not in changed:
             continue
-        a = analyze_race(db, h, version, model, artifact, race, runners[race["race_id"]], fresh)
+        a = analyze_race(db, h, version, model, artifact, race, runners[race["race_id"]], fresh,
+                         arena=bool(arena_models and race["race_id"] in arena_ids))
         if a:
             analyses[race["race_id"]] = a
     # multi-race tickets: attach to the first leg's snapshot
@@ -372,6 +382,16 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
         reasons = (changed or {}).get(rid) or ["refresh"]
         if record(db, version, a, ",".join(reasons), last, checked=True, prob_step=step) is not None:
             written += 1
+    arena_rows = []
+    for rid in arena_ids.intersection(analyses):
+        if arena_models:
+            row = model_arena.snapshot(analyses[rid], version, arena_models)
+            if row:
+                arena_rows.append(row)
+    try:
+        model_arena.record(db, arena_rows)
+    except D1BudgetExceeded:
+        log.warning("Arena capture deferred: D1 reserve")
     return {"model_version": version, "races_analyzed": len(analyses), "snapshots_written": written,
             "unchanged_not_stored": len(analyses) - written - held, "held_for_quota": held}
 

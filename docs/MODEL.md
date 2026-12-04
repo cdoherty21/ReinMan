@@ -114,3 +114,31 @@ as a single database update and require the expected incumbent to still be activ
 
 The [intelligence audit](INTELLIGENCE_AUDIT.md) describes the evidence requirements,
 fixture results, and use of the local specialist comparison and read-only baseline.
+
+## Live model leaderboard
+
+Performance → Live Model Leaderboard crowns the **official champion**. Its live
+record covers only races with at least one comparable challenger. The two newest
+non-champion models with registered artifacts can make shadow picks, including
+models rejected for promotion. A challenger is compared with the champion
+**on that challenger's races**, not with the champion's larger official record.
+
+The arena captures at most one immutable comparison per race during the final
+hour before known post time, on the first eligible prediction pass. Contenders
+reuse the official model's card, features and market odds. There are no retroactive
+picks, extra feed calls, wagers, or changes to official picks. Only matched
+starter fields with official results count; late scratches can exclude a race.
+After seven days unresolved comparisons close without scoring. Log-loss
+differences below zero favor the challenger. The historical promotion gate
+remains separate and still manages the crown.
+
+The countdown is to the **next scheduled attempt** (UTC schedule shown in the
+viewer’s local time). GitHub can start late. The Web display counts official
+results since the last test window as an estimate; feature construction determines
+which races are eligible. The actual check needs 50 fresh test races across
+three dates, and may defer if quota headroom is tight.
+
+The arena runs inside existing prediction/grading jobs, not a new workflow.
+It yields to normal racing work at the background D1 threshold. One compact
+row per race and at most three summary updates per settled race avoid
+runner-level shadow writes or a full race-history scan for each page view.

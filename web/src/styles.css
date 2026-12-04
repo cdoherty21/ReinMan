@@ -715,3 +715,20 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 /* Result cell: status pill and winner number stay on one line. */
 .result-line { display: inline-flex; align-items: center; gap: .45rem; flex-wrap: nowrap; white-space: nowrap; }
 .result-line .winner { display: inline-flex; align-items: center; gap: .3rem; }
+
+.model-arena .arena-king {
+  border: 1px solid #caa858;
+  background: color-mix(in srgb, #caa858 12%, transparent);
+  border-radius: 12px;
+  padding: 1rem;
+}
+.arena-king, .arena-countdown {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem 1.2rem;
+}
+.arena-king h3 { margin: .2rem 0; }
+.arena-countdown { margin-top: .85rem; }
+.arena-countdown [role=timer] { font-variant-numeric: tabular-nums; font-weight: 700; }

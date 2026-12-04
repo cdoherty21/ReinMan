@@ -1,4 +1,5 @@
 // Rein Man Worker: private API + static app + scheduled locking.
+import { modelArena } from "./modelArena";
 import { recordedMarket } from "./market";
 import { integrations } from "./integrations";
 import { stables } from "./stables";
@@ -531,8 +532,8 @@ const routes: [string, RegExp, Handler][] = [
     /^\/api\/models$/,
     async (_req, env) => {
       const models = (
-        await all(env.DB, "SELECT model_version, created_at, kind, status, train_window, metrics, notes FROM models ORDER BY created_at DESC")
-      ).map((m) => ({ ...m, metrics: parseJSON((m as { metrics: unknown }).metrics) }));
+        await all<Record<string, unknown> & { kind: string; train_window: string | null }>(env.DB, "SELECT model_version, created_at, kind, status, train_window, metrics, notes FROM models ORDER BY created_at DESC, model_version DESC")
+      ).map((m) => ({ ...m, metrics: parseJSON(m.metrics) }));
       const events = (await all(env.DB, "SELECT * FROM model_events ORDER BY id DESC LIMIT 200")).map((e) => ({
         ...e,
         details: parseJSON((e as { details: unknown }).details),
@@ -541,7 +542,11 @@ const routes: [string, RegExp, Handler][] = [
         ...b,
         metrics: parseJSON((b as { metrics: unknown }).metrics),
       }));
-      return json({ models, events, backtests });
+      const cutoff = models.flatMap((m) => {
+        const match = m.kind === "ensemble" && m.train_window?.match(/; test \d{4}-\d{2}-\d{2}\.\.(\d{4}-\d{2}-\d{2})$/);
+        return match ? [match[1]] : [];
+      }).sort().at(-1) ?? null;
+      return json({ models, events, backtests, arena: await modelArena(env.DB, cutoff) });
     },
   ],
   [

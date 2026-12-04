@@ -592,3 +592,80 @@ def test_d1_rest_per_command_budget(monkeypatch):
     remote.rows_read = 600_000
     with pytest.raises(D1BudgetExceeded, match="per-command"):
         remote._guard_budget()
+
+
+def test_shadow_arena_records_and_grades_once_without_touching_official_picks(db, monkeypatch):
+    import json
+    from types import SimpleNamespace
+
+    from reinman import model_arena
+    from reinman.registry import BASELINE_VERSION, ensure_baseline, register
+
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "0")
+    date = "2026-11-24"
+    ingest.store_card(db, _card(_future(25)), "puntersedge")
+    rid = db.scalar("SELECT race_id FROM races")
+    ensure_baseline(db)
+    register(db, "logit-shadow", "ensemble", {"kind": "market_baseline"}, {}, "", status="rejected")
+    register(db, "second-shadow", "ensemble", {"kind": "market_baseline"}, {}, "", status="retired")
+
+    predict.predict_date(db, date)
+    a = db.one("SELECT * FROM model_arena_races")
+    assert a["race_id"] == rid
+    assert a["champion"] == BASELINE_VERSION
+    assert set(json.loads(a["forecasts"])) == {BASELINE_VERSION, "logit-shadow", "second-shadow"}
+    assert a["captured_at"] < a["post_time"]
+    assert db.query("SELECT DISTINCT model_version FROM predictions") == [{"model_version": BASELINE_VERSION}]
+    # Same card, forecasts, and feed inputs: no duplicate or shadow rewrite.
+    assert _writes(db, lambda: predict.predict_date(db, date)) == 0
+    arow = {k: a[k] for k in ("race_id", "captured_at", "post_time", "champion", "odds_basis", "forecasts")}
+    assert _writes(db, lambda: model_arena.record(db, [arow])) == 0
+    assert model_arena.settle(db, lambda _: pytest.fail("cannot grade before post")) == 0
+    monkeypatch.setattr(model_arena, "now_iso", lambda: _future(35))
+    db.insert("results", {"race_id": rid, "source": "test"})
+    result = SimpleNamespace(cancelled=False, official=True, race={"post_time": a["post_time"]}, scratched_programs=set(), fin=[
+        {"program_number": str(i), "finish_position": i} for i in range(1, 5)
+    ])
+    assert model_arena.settle(db, lambda _: result) == 1
+    assert _writes(db, lambda: model_arena.settle(db, lambda _: result)) == 0
+    king = db.one("SELECT * FROM model_arena_totals WHERE model_version=? AND opponent=''", [BASELINE_VERSION])
+    ch = db.one("SELECT * FROM model_arena_totals WHERE model_version='logit-shadow' AND opponent=?", [BASELINE_VERSION])
+    assert king["races"] == 1  # not counted twice despite two challengers
+    assert ch["races"] == 1 and ch["opponent_wins"] == king["wins"] == 1
+    assert ch["opponent_loss"] == pytest.approx(king["loss"])
+    assert db.scalar("SELECT COUNT(*) FROM grades") == 0
+
+
+def test_shadow_arena_skips_under_quota_pressure_and_after_post(db, monkeypatch):
+    from reinman import model_arena
+    from reinman.registry import ensure_baseline, register
+
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "70000")
+    ingest.store_card(db, _card(_future(10)), "puntersedge")
+    ensure_baseline(db)
+    register(db, "logit-shadow", "ensemble", {"kind": "market_baseline"}, {}, "", status="rejected")
+    predict.predict_date(db, "2026-11-24")
+    assert db.scalar("SELECT COUNT(*) FROM predictions") == 1
+    assert db.scalar("SELECT COUNT(*) FROM model_arena_races") == 0
+    assert not model_arena.enabled(db)
+
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "0")
+    rid = db.scalar("SELECT race_id FROM races")
+    post = _future(-1)
+    db.execute("UPDATE races SET post_time=? WHERE race_id=?", [post, rid])
+    assert _writes(db, lambda: model_arena.record(db, [{"race_id": rid, "captured_at": _future(-2),
+        "post_time": post, "champion": "king", "odds_basis": "morning_line", "forecasts": "{}"}])) == 0
+
+
+def test_shadow_arena_does_not_grade_unmatched_starters_or_late_scratches():
+    from types import SimpleNamespace
+
+    from reinman import model_arena
+
+    forecasts = {"king": {"p": {"1": .6, "2": .4}, "picks": ["1", "2"]}}
+    partial = SimpleNamespace(official=True, cancelled=False, scratched_programs=set(), fin=[
+        {"program_number": "1", "finish_position": 1}])
+    assert model_arena.score(forecasts, partial) is None
+    partial.fin.append({"program_number": "2", "finish_position": 2})
+    partial.scratched_programs = {"2"}
+    assert model_arena.score(forecasts, partial) is None

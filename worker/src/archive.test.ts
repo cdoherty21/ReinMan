@@ -86,9 +86,9 @@ describe("free-tier guard", () => {
   it("warns once at 50%, 75% and 90%", async () => {
     const { env, sqlite } = setup({ r2_class_a_30d: 100 });
     for (const target of [49, 50, 60, 75, 80, 90, 95]) {
-      const used = (await guardStatus(env.DB)).internal.classA;
-      if (target > used) expect((await reserve(env, { a: target - used })).ok).toBe(true);
-      await checkWarnings(env);
+      const used = (await guardStatus(env.DB, NOW)).internal.classA;
+      if (target > used) expect((await reserve(env, { a: target - used }, NOW)).ok).toBe(true);
+      await checkWarnings(env, NOW);
     }
     const levels = sqlite.prepare("SELECT details FROM job_runs WHERE job='r2_guard' AND status='warning' ORDER BY id").all()
       .map((r) => JSON.parse(String((r as { details: string }).details)).level);
@@ -147,6 +147,8 @@ describe("archive", () => {
 
   it("uploads with a verified checksum, deduplicates identical files, and serves the R2 copy after release", async () => {
     const { call, r2, sqlite, env } = withDoc();
+    // This route checks wall-clock time, unlike the fixed-time guard unit tests.
+    sqlite.prepare("UPDATE r2_state SET verified_at=? WHERE id=1").run(new Date().toISOString());
     const put = (id: number, body: Uint8Array, digest = sha) => call(`/api/archive/internal/original/${id}`, {
       method: "PUT", body, headers: { "X-Content-SHA256": digest, "Content-Length": String(body.byteLength) },
     });

@@ -107,3 +107,39 @@ test("inspect chart dates and calibration groups with the keyboard", async ({ pa
   await page.getByRole("img", { name: /Predicted versus actual win rate/ }).press("ArrowRight");
   await expect(page.getByRole("status")).toContainText("4 runners");
 });
+
+test("the live leaderboard crowns the official model and counts down to the next check", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 820 });
+  const now = new Date("2026-12-04T10:51:30Z");
+  await page.clock.install({ time: now });
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/session") return route.fulfill({ json: { authenticated: true, authRequired: true } });
+    if (path === "/api/performance") return route.fulfill({ json: { computed_at: null, stats: null, tracks: [] } });
+    if (path === "/api/status") return route.fulfill({ json: { counts: {}, jobs: [], champion: null } });
+    if (path === "/api/models") return route.fulfill({ json: {
+      models: [
+        { model_version: "shadow-v1", kind: "ensemble", status: "rejected", metrics: { learning_stage: "regularized_logit" } },
+        { model_version: "market-v0", kind: "market_baseline", status: "champion" },
+      ],
+      events: [], backtests: [],
+      arena: { next_check: "2026-12-04T10:53:00Z", cutoff: "2026-12-01", fresh: { races: 47, days: 2 },
+        required_races: 50, required_days: 3, records: [
+          { model_version: "market-v0", opponent: "", races: 12, wins: 4, top3: 8, loss: 24 },
+          { model_version: "shadow-v1", opponent: "market-v0", races: 12, wins: 5, top3: 8, loss: 22,
+            opponent_wins: 4, opponent_loss: 24 },
+        ] },
+    } });
+    return route.fulfill({ status: 404, json: {} });
+  });
+  await page.goto("/performance");
+  const board = page.getByRole("region", { name: "Live Model Leaderboard" });
+  await expect(board.getByText(/Current champion/)).toBeVisible();
+  await expect(board.getByRole("heading", { name: "Morning-line market baseline" })).toBeVisible();
+  await expect(board.getByRole("row", { name: /Regularized logit/ })).toContainText("5–7");
+  await expect(board.getByRole("row", { name: /Regularized logit/ })).toContainText("41.7% / 33.3%");
+  await expect(board.getByText(/47 official races across 2 new race dates/)).toBeVisible();
+  await expect(board.getByRole("timer")).toContainText("1m");
+  await page.clock.fastForward(91_000);
+  await expect(board.getByRole("timer")).toHaveText("Scheduled check due");
+});
