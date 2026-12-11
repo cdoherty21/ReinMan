@@ -94,3 +94,11 @@ The source is always stated next to the number.
 
 `reinman d1-usage` (the read-only workflow `reinman-usage`) prints all three without
 writing anything. `REINMAN_QUOTA_USED=<rows>` simulates a level for tests and drills.
+
+### Monitor at the hard daily safety stop
+
+The hourly monitor and its document preflight record an explicit **deferred** warning
+in GitHub Actions when the account-wide circuit breaker opens (3.5M reads or 75K
+writes). This avoids a failure email on every retry. No queries bypass the breaker;
+the next normal run can resume after 00:00 UTC. An interrupted daily cycle, missing
+analytics, per-command exhaustion, and unexpected errors still fail as before.

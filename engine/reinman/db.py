@@ -184,6 +184,10 @@ class D1BudgetExceeded(RuntimeError):
     """Stop before the next D1 statement when the safety budget is exhausted."""
 
 
+class D1DailyBudgetReached(D1BudgetExceeded):
+    """Expected pause at the local account-wide daily safety threshold."""
+
+
 class D1Database(Database):
     """Cloudflare D1 via REST: POST /accounts/{acct}/d1/database/{db}/query."""
 
@@ -232,7 +236,7 @@ class D1Database(Database):
             self._budget_at = now
             spent_read = spent_write = 0
         if self._account_reads + spent_read >= 3_500_000 or self._account_writes + spent_write >= 75_000:
-            raise D1BudgetExceeded("D1 daily safety budget reached; resume after 00:00 UTC")
+            raise D1DailyBudgetReached("D1 daily safety budget reached; resume after 00:00 UTC")
 
     def _post(self, body: dict) -> list[dict]:
         self._guard_budget()
