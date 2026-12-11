@@ -32,7 +32,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import backtest, documents, grading, ingest, integrations, news, news_events, performance, predict, quota, schedule, stables, train
-from .db import Database, SQLiteDatabase, connect, D1BudgetExceeded
+from .db import Database, SQLiteDatabase, connect, D1BudgetExceeded, D1DailyBudgetReached
 from .registry import ensure_baseline
 from .sources import configured_sources, get_source
 from .sources.canonical import CanonicalFile
@@ -346,11 +346,14 @@ def guarded(db: Database, job_name: str, hours: float, force: bool, fn):
 def documents_ready(db: Database) -> dict:
     """Print how many documents are ready to scan; also expose it to GitHub Actions."""
     n = documents.ready_count(db)
-    out = os.environ.get("GITHUB_OUTPUT")
-    if out:
-        with open(out, "a") as fh:
-            fh.write(f"ready={n}\n")
+    write_documents_ready(n)
     return {"ready": n}
+
+
+def write_documents_ready(count: int) -> None:
+    if out := os.environ.get("GITHUB_OUTPUT"):
+        with open(out, "a") as fh:
+            fh.write(f"ready={count}\n")
 
 
 def inspect_documents(db: Database, doc_id: int | None, grep: str | None, max_chars: int) -> dict:
@@ -504,6 +507,26 @@ def main(argv=None) -> int:
         print(json.dumps(backtest.run(db, start_month=a.start_month, specialists=True,
                                       checkpoint_dir=a.checkpoint_dir), indent=2))
         return 0
+    if a.cmd in ("documents-ready", "monitor"):
+        try:
+            if a.cmd == "documents-ready":
+                # Read-only preflight; do not initialize a model just to check the queue.
+                result = documents_ready(db)
+            else:
+                ensure_baseline(db)
+                result = monitor(db)
+        except D1DailyBudgetReached as error:
+            # Do not write to D1 after the circuit breaker opens. A daily cap is
+            # expected backpressure, unlike missing analytics or a provider error.
+            result = {"deferred": a.cmd, "reason": str(error), "retry": "next run after reset"}
+            if a.cmd == "documents-ready":
+                write_documents_ready(0)
+            print(f"::warning title=D1 safety pause::{a.cmd} deferred: {error}")
+            if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(summary, "a") as fh:
+                    fh.write(f"**Deferred:** {a.cmd}. {error}. No further D1 work was attempted.\n")
+        print(json.dumps(result, indent=2, default=str))
+        return 0
     if a.cmd == "init":
         if isinstance(db, SQLiteDatabase):
             db.migrate()
@@ -519,7 +542,6 @@ def main(argv=None) -> int:
         # Fail the run at 90% so GitHub emails the owner; the Worker pauses R2 at 100%.
         return 1 if out["percent_of_safety_limit"] >= 90 or out["public_access"] == "public" else 0
     fn = {
-        "monitor": lambda: monitor(db),
         "free-pp-collect": lambda: bulk(db, "free-pp-collect", lambda: job(db, "free_pp_collect", free_pp.collect, db, quiet=True)),
         "stables-refresh": lambda: guarded(db, "stables", 20, False, lambda: stables.refresh(db)),
         "news": lambda: job(db, "news", news.refresh, db),
@@ -528,7 +550,6 @@ def main(argv=None) -> int:
         "canonicalize-people": lambda: bulk(db, "canonicalize-people",
                                             lambda: job(db, "canonicalize_people", canonicalize_people, db)),
         "daily": lambda: guarded(db, "daily_cycle", 12, a.force, lambda: daily(db)),
-        "documents-ready": lambda: documents_ready(db),
         "inspect-documents": lambda: inspect_documents(db, a.id, a.grep, a.max_chars),
         "ingest": lambda: job(db, "ingest", do_ingest, db, d),
         "results": lambda: job(db, "results", do_results, db, d),
