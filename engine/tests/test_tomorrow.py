@@ -43,3 +43,22 @@ def test_coverage_distinguishes_empty_and_actual_fields():
     assert result["tracks"]["CD"]["form_stats"] == 1
     assert result["tracks"]["CD"]["past_performances"] == 1
     assert result["tracks"]["GP"]["runners"] == 0
+
+
+def test_prestart_cap_reports_unavailable_not_zero(monkeypatch, tmp_path):
+    import json
+    from reinman import tomorrow
+    from reinman.db import D1DailyBudgetReached, D1Database
+
+    d1 = D1Database("account", "db", "token")
+
+    def cap():
+        raise D1DailyBudgetReached("Daily cap")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(tomorrow, "connect", lambda: d1)
+    monkeypatch.setattr(d1, "preflight", cap)
+    tomorrow.main()
+    report = json.loads((tmp_path / "tomorrow-coverage.json").read_text())
+    assert report["coverage"]["status"] == "unavailable"
+    assert "known_races" not in report["coverage"]

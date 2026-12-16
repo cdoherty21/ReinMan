@@ -238,6 +238,10 @@ class D1Database(Database):
         if self._account_reads + spent_read >= 3_500_000 or self._account_writes + spent_write >= 75_000:
             raise D1DailyBudgetReached("D1 daily safety budget reached; resume after 00:00 UTC")
 
+    def preflight(self) -> None:
+        """Check whether a statement may start without sending it."""
+        self._guard_budget()
+
     def _post(self, body: dict) -> list[dict]:
         self._guard_budget()
         data = json.dumps(body).encode()

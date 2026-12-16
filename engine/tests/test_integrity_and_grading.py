@@ -353,3 +353,24 @@ def test_lock_and_snapshot_selection_skip_partial_writes(db):
         assert predict.lock_due(db) == 1
         assert predict.lock_due(db) == 0
     assert db.scalar("SELECT prediction_id FROM locks WHERE race_id=?", [rid]) == complete_id
+
+
+def test_lock_batches_due_races_without_changing_snapshots(db, monkeypatch):
+    for num in range(1, 12):
+        ingest.store_card(db, _card(_future(3600), num=num), "fixture")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 11
+    expected = db.query("SELECT race_id,prediction_id FROM predictions ORDER BY race_id")
+    # Preserve real ordering relative to predictions by advancing the read clock
+    # instead of altering already recorded creation timestamps.
+    post = _future(1800)
+    clock = _future(3600)
+    db.execute("UPDATE races SET post_time=?", [post])
+    monkeypatch.setattr(predict, "now_iso", lambda: clock)
+    queries, writes = [], []
+    query, execute = db.query, db.execute
+    monkeypatch.setattr(db, "query", lambda sql, params=(): (queries.append(sql), query(sql, params))[1])
+    monkeypatch.setattr(db, "execute", lambda sql, params=(): (writes.append(sql), execute(sql, params))[1])
+    assert predict.lock_due(db, recent_hours=24) == 11
+    assert (len(queries), len(writes)) == (1, 1)
+    assert query("SELECT race_id,prediction_id FROM locks ORDER BY race_id") == expected
+    assert predict.lock_due(db, recent_hours=24) == 0

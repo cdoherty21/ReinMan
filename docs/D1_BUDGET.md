@@ -102,3 +102,26 @@ in GitHub Actions when the account-wide circuit breaker opens (3.5M reads or 75K
 writes). This avoids a failure email on every retry. No queries bypass the breaker;
 the next normal run can resume after 00:00 UTC. An interrupted daily cycle, missing
 analytics, per-command exhaustion, and unexpected errors still fail as before.
+
+## Race-day reserve and pre-start pauses
+
+The REST circuit breaker is unchanged: 3.5M account-wide rows read or 75K
+written, with lower per-command caps. Automated D1 jobs now stop optional
+work earlier (percentages of the free-tier read/write limits):
+
+| Work | Stop at reads or writes |
+|---|---|
+| Background enrichment | 45% reads / 55% writes |
+| Bulk jobs | 50% reads / 60% writes |
+| Standard enrichment and tomorrow's prediction refresh | 55% reads / 65% writes |
+| Stats cache refresh | 60% reads / 70% writes |
+
+Current-day cards, predictions, results, locking and grading continue under
+the unchanged hard guard. Live prediction history no longer loads unused
+payout rows, and locking batches lookups and writes without changing its
+complete pre-post eligibility rule. Replays/backtests still load payouts.
+
+A known daily cap **before** daily or tomorrow starts is reported as deferred
+or coverage unavailable, not a zero-race day. The deferred daily step skips
+R2 reconciliation. A cap or unexpected error after either job starts still
+fails the run; it must not be mistaken for complete work.

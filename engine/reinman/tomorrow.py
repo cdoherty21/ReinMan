@@ -5,7 +5,7 @@ from pathlib import Path
 
 from . import quota, predict
 from .cli import today, _shift, automatic_sources, do_ingest, job
-from .db import connect
+from .db import D1BudgetExceeded, D1DailyBudgetReached, D1Database, connect
 from .registry import ensure_baseline
 from .sources.formfav import FormFav, enrich
 
@@ -59,6 +59,8 @@ def run(db, day):
             continue
         try:
             out[name] = job(db, "tomorrow_" + name, fn)
+        except D1BudgetExceeded:
+            raise  # Do not attempt more D1 operations after a safety interruption.
         except Exception as exc:
             # Independent provider failure must not prevent other work or coverage.
             out[name] = {"error": type(exc).__name__}
@@ -68,8 +70,20 @@ def run(db, day):
 
 def main():
     db = connect()
-    ensure_baseline(db)
     day = _shift(today(), 1)
+    try:
+        if isinstance(db, D1Database):
+            db.preflight()
+    except D1DailyBudgetReached:
+        report = {"coverage": {"date": day, "status": "unavailable",
+                               "reason": "D1 safety cap; refresh not started"}}
+        Path("tomorrow-coverage.json").write_text(json.dumps(report, indent=2))
+        print(json.dumps(report, indent=2))
+        if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as stream:
+                stream.write("**Tomorrow's coverage unavailable:** D1 safety cap; refresh not started.\n")
+        return
+    ensure_baseline(db)
     result = run(db, day)
     # Public repository: never publish licensed runner-level data as Actions artifacts.
     report = {"coverage": result["coverage"], "form": result.get("form", {}),

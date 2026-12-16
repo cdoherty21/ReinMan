@@ -669,3 +669,70 @@ def test_shadow_arena_does_not_grade_unmatched_starters_or_late_scratches():
     partial.fin.append({"program_number": "2", "finish_position": 2})
     partial.scratched_programs = {"2"}
     assert model_arena.score(forecasts, partial) is None
+
+
+def test_d1_reserve_throttles_optional_jobs_before_hard_stop(monkeypatch):
+    from reinman.db import D1Database
+    d1 = D1Database("account", "db", "token")
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "1500")
+    monkeypatch.setenv("REINMAN_READ_QUOTA_USED", "2800000")
+    assert not quota.may(d1, "background")
+    assert quota.guard_bulk(d1, "train")
+    assert not quota.may(d1, "standard")
+    assert quota.may(d1, "stats")
+    assert quota.may(d1, "critical")
+
+    monkeypatch.setenv("REINMAN_READ_QUOTA_USED", "100")
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "70000")
+    assert not quota.may(d1, "stats")
+    assert quota.may(d1, "critical")
+
+
+def test_monitor_keeps_raceday_prediction_with_optional_work_paused(db, monkeypatch):
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "1500")
+    monkeypatch.setenv("REINMAN_READ_QUOTA_USED", "3050000")
+    monkeypatch.setattr(cli, "today", lambda: "2026-11-24")
+    monkeypatch.setattr(cli, "automatic_sources", lambda _: [])
+    ingest.store_card(db, _card(_future(30)), "puntersedge")
+    out = cli.monitor(db)
+    assert out["documents"]["deferred"] and out["news"]["deferred"]
+    assert out["stats"]["deferred"]
+    assert out["predict"]["snapshots_written"] == 1
+    assert "grade" in out
+
+
+def test_live_history_skips_payout_query_but_dataset_keeps_it(db, monkeypatch):
+    from reinman import features
+    ingest.store_card(db, _card(_future(30)), "puntersedge")
+    queries = []
+    original = db.query
+
+    def record(sql, params=()):
+        queries.append(sql)
+        return original(sql, params)
+
+    monkeypatch.setattr(db, "query", record)
+    features.build_history(db, "2026-11-25")
+    assert not any("JOIN races ra" in sql and "result_payoffs" in sql for sql in queries)
+    features.load_races(db, end="2026-11-24")
+    assert any("JOIN races ra" in sql and "result_payoffs" in sql for sql in queries)
+
+
+def test_daily_only_defers_prestart_cap(monkeypatch, tmp_path):
+    from reinman.db import D1DailyBudgetReached, D1Database
+    d1 = D1Database("account", "db", "token")
+    out = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setattr(cli, "connect", lambda _: d1)
+
+    def cap():
+        raise D1DailyBudgetReached("Daily cap")
+
+    monkeypatch.setattr(d1, "preflight", cap)
+    assert cli.main(["daily"]) == 0
+    assert out.read_text() == "deferred=true\n"
+
+    monkeypatch.setattr(d1, "preflight", lambda: None)
+    monkeypatch.setattr(cli, "ensure_baseline", lambda _: cap())
+    monkeypatch.setattr("sys.argv", ["reinman", "daily"])
+    assert cli.entrypoint() == 1
