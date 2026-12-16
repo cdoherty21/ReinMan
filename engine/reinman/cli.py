@@ -32,7 +32,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from . import backtest, documents, grading, ingest, integrations, news, news_events, performance, predict, quota, schedule, stables, train
-from .db import Database, SQLiteDatabase, connect, D1BudgetExceeded, D1DailyBudgetReached
+from .db import D1Database, Database, SQLiteDatabase, connect, D1BudgetExceeded, D1DailyBudgetReached
 from .registry import ensure_baseline
 from .sources import configured_sources, get_source
 from .sources.canonical import CanonicalFile
@@ -241,8 +241,6 @@ def monitor(db: Database) -> dict:
     quota.start_run(db)
     q = quota.status(db, refresh=True)
     report_quota(q)
-    if q['read_pct'] >= 95:
-        return deferred('monitor: reserve remaining D1 reads', q)
     sources = automatic_sources(db)
     free = any(src.name == "puntersedge" for src in sources)
     # Free board reads are aimed just before posts (schedule.board_due); other sources
@@ -266,14 +264,14 @@ def monitor(db: Database) -> dict:
                    if quota.may(db, "background") else deferred("news poll", quota.status(db)))
     out["news_events"] = (job(db, "news_events", news_events.refresh, db, d, quiet=True)
                           if quota.may(db, "standard") else deferred("news events", quota.status(db)))
-    out["predict"] = (job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"], fresh=fresh,
-                          scope=quota.predict_scope(db), quiet=True)
-                      if quota.status(db)["read_pct"] < 90 else deferred("prediction history refresh", quota.status(db)))
+    out["predict"] = job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"],
+                         fresh=fresh, scope=quota.predict_scope(db), quiet=True)
     out["grade"] = job(db, "grade", grading.grade_all, db, quiet=True)
-    if (out["results"]["official"] or out["grade"]["predictions_graded"]
-            or out["grade"]["wagers_graded"] or stats_stale(db)):
-        out["stats"] = (job(db, "stats", performance.refresh_stats, db, quiet=True)
-                        if quota.may(db, "standard") else deferred("stats refresh", quota.status(db)))
+    if not quota.may(db, "stats"):
+        out["stats"] = deferred("stats refresh", quota.status(db))
+    elif (out["results"]["official"] or out["grade"]["predictions_graded"]
+          or out["grade"]["wagers_graded"] or stats_stale(db)):
+        out["stats"] = job(db, "stats", performance.refresh_stats, db, quiet=True)
     q = quota.status(db)
     out["quota"] = q
     _log_job(db, "monitor", started, "ok", json.dumps(out, default=str)[:4000], db.rows_written - before)
@@ -286,8 +284,6 @@ def daily(db: Database) -> dict:
     quota.start_run(db)
     q = quota.status(db, refresh=True)
     report_quota(q)
-    if q['read_pct'] >= 95:
-        return deferred('daily: reserve remaining D1 reads', q)
     sources = automatic_sources(db)
     for day in (_shift(d, -1), d):
         out[f"results_{day}"] = job(db, "results", do_results, db, day, sources)
@@ -305,14 +301,16 @@ def daily(db: Database) -> dict:
     for day in (d, _shift(d, 1)):
         out[f"news_events_{day}"] = (job(db, "news_events", news_events.refresh, db, day)
                                      if quota.may(db, "standard") else deferred("news events", quota.status(db)))
-    for day in (d, _shift(d, 1)):
-        out[f"predict_{day}"] = (job(db, "predict", predict.predict_date, db, day, fresh=fresh,
-                                     scope=quota.predict_scope(db))
-                                 if quota.status(db)["read_pct"] < 90 else deferred("prediction history refresh", quota.status(db)))
+    out[f"predict_{d}"] = job(db, "predict", predict.predict_date, db, d, fresh=fresh,
+                              scope=quota.predict_scope(db))
     out["lock"] = job(db, "lock", predict.lock_due, db)
     out["grade"] = job(db, "grade", grading.grade_all, db)
+    tomorrow = _shift(d, 1)
+    out[f"predict_{tomorrow}"] = (job(db, "predict", predict.predict_date, db, tomorrow, fresh=fresh,
+                                       scope=quota.predict_scope(db))
+                                  if quota.may(db, "standard") else deferred("tomorrow's predictions", quota.status(db)))
     out["stats"] = (job(db, "stats", performance.refresh_stats, db)
-                    if quota.may(db, "standard") else deferred("stats refresh", quota.status(db)))
+                    if quota.may(db, "stats") else deferred("stats refresh", quota.status(db)))
     out["stables"] = job(db, "stables", stables.refresh, db) if quota.may(db, "background") else deferred("horse enrichment", quota.status(db))
     if quota.may(db, "standard"):
         out["integrations"] = job(db, "integrations", integrations.refresh, db, _shift(d, -1), d, _shift(d, 1))
@@ -445,6 +443,24 @@ def backfill(db: Database, start: str, end: str) -> dict:
     return {"days": n}
 
 
+def daily_preflight(db: Database) -> bool:
+    """Only a known cap reached before work begins is an expected deferral."""
+    output = os.environ.get("GITHUB_OUTPUT")
+    try:
+        if isinstance(db, D1Database):
+            db.preflight()
+    except D1DailyBudgetReached as error:
+        print(f"::warning title=D1 safety pause::daily not started: {error}")
+        if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(summary, "a") as fh:
+                fh.write(f"**Daily not started:** {error}. No D1 work was attempted.\n")
+        if output:
+            with open(output, "a") as fh:
+                fh.write("deferred=true\n")
+        return False
+    return True
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(prog="reinman", description="Rein Man — The Intelligence Behind the Odds.")
@@ -526,6 +542,8 @@ def main(argv=None) -> int:
                 with open(summary, "a") as fh:
                     fh.write(f"**Deferred:** {a.cmd}. {error}. No further D1 work was attempted.\n")
         print(json.dumps(result, indent=2, default=str))
+        return 0
+    if a.cmd == "daily" and not daily_preflight(db):
         return 0
     if a.cmd == "init":
         if isinstance(db, SQLiteDatabase):

@@ -34,7 +34,7 @@ import os
 import time
 from datetime import datetime, timezone
 
-from .db import Database
+from .db import D1Database, Database
 from .usage import DAILY_LIMIT, DAILY_READ_LIMIT, account_usage
 
 log = logging.getLogger(__name__)
@@ -47,6 +47,10 @@ TARGET = 50_000
 
 # The level at which each kind of work stops. "critical" and "essential" never stop.
 STOPS_AT = {"standard": "emergency", "background": "defer", "bulk": "pause_bulk"}
+# Start reserving space before the REST circuit breaker (70% reads / 75% writes).
+# Percentages here are of the Cloudflare daily free-tier limits, not of the breaker.
+D1_OPTIONAL_LIMITS = {"background": (45, 55), "bulk": (50, 60), "standard": (55, 65),
+                      "stats": (60, 70)}
 
 _cache: dict = {}
 
@@ -111,9 +115,17 @@ def _measure(db: Database, day: str) -> dict:
 
 def may(db: Database, kind: str) -> bool:
     """Whether work of ``kind`` (critical, essential, standard, background, bulk) may write now."""
-    if kind not in STOPS_AT:
+    if kind not in STOPS_AT and kind not in D1_OPTIONAL_LIMITS:
         return True
-    return RANK[status(db)["level"]] < RANK[STOPS_AT[kind]]
+    return _allowed(db, kind, status(db))
+
+
+def _allowed(db: Database, kind: str, s: dict) -> bool:
+    if isinstance(db, D1Database) or os.getenv("REINMAN_READ_QUOTA_USED") is not None:
+        read_stop, write_stop = D1_OPTIONAL_LIMITS[kind]
+        if s["read_pct"] >= read_stop or s["write_pct"] >= write_stop:
+            return False
+    return RANK[s["level"]] < RANK[STOPS_AT.get(kind, "emergency")]
 
 
 def odds_far_move(db: Database) -> float:
@@ -135,7 +147,7 @@ def predict_scope(db: Database) -> dict:
 def guard_bulk(db: Database, what: str) -> dict | None:
     """Refuse a bulk job at pause_bulk or above; returns the refusal, or None to go ahead."""
     s = status(db, refresh=True)
-    if RANK[s["level"]] >= RANK["pause_bulk"]:
+    if not _allowed(db, "bulk", s):
         return {"deferred": what, "until": "00:00 UTC", "quota": s}
     return None
 

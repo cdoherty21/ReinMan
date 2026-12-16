@@ -611,7 +611,7 @@ class RaceSample:
 
 
 def load_races(db: Database, start: str | None = None, end: str | None = None,
-               official_only: bool = False) -> tuple[dict, dict, dict, dict]:
+               official_only: bool = False, *, include_payoffs: bool = True) -> tuple[dict, dict, dict, dict]:
     where, params = ["is_cancelled=0"], []
     if start:
         where.append("race_date>=?")
@@ -652,9 +652,10 @@ def load_races(db: Database, start: str | None = None, end: str | None = None,
             unresolved_winners.add(rid)
     for rid in unresolved_winners:
         fin.pop(rid, None)
-    for r in db.query("SELECT rp.* FROM result_payoffs rp JOIN races ra ON ra.race_id=rp.race_id "
-                      "WHERE ra.race_date BETWEEN ? AND ?", rng):
-        pay[r["race_id"]].append(r)
+    if include_payoffs:
+        for r in db.query("SELECT rp.* FROM result_payoffs rp JOIN races ra ON ra.race_id=rp.race_id "
+                          "WHERE ra.race_date BETWEEN ? AND ?", rng):
+            pay[r["race_id"]].append(r)
     return races, runners, fin, pay
 
 
@@ -694,7 +695,7 @@ def _news_caution(db: Database) -> dict:
 def build_history(db: Database, before: str) -> HistoryBuilder:
     h = HistoryBuilder(chart=_chart_lines(db), winner_archive=historical.load(db),
                        news_caution=_news_caution(db))
-    races, runners, fin, _ = load_races(db, end=_sub_days(before, 1))
+    races, runners, fin, _ = load_races(db, end=_sub_days(before, 1), include_payoffs=False)
     for rid, race in races.items():
         h.add_programs(race, runners[rid])
         if race["status"] == "official" and fin.get(rid):

@@ -55,8 +55,10 @@ jobs:
         run: reinman documents-ready
       - if: steps.docs.outputs.ready != '0'
         run: (command -v pdftotext && command -v tesseract) || (sudo apt-get update && sudo apt-get install -y poppler-utils tesseract-ocr)
-      - run: reinman daily ${{ inputs.force && '--force' || '' }}
+      - id: daily
+        run: reinman daily ${{ inputs.force && '--force' || '' }}
 
       # Cloudflare-measured R2 usage for the archive guard (fails closed without it).
       # Exits non-zero at 90% of the safety limit so GitHub emails the owner.
-      - run: reinman r2-reconcile
+      - if: steps.daily.outputs.deferred != 'true'
+        run: reinman r2-reconcile

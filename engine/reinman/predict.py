@@ -325,7 +325,8 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
     h.news = news.recent(db, now)
     runners = defaultdict(list)
     for r in db.query("SELECT ru.* FROM runners ru JOIN races ra ON ra.race_id=ru.race_id WHERE ra.race_date=? "
-                      "ORDER BY ru.post_position, ru.program_number", [race_date]):
+                      "AND ra.is_cancelled=0 AND ra.status='scheduled' AND ra.post_time > ? "
+                      "ORDER BY ru.post_position, ru.program_number", [race_date, now]):
         runners[r["race_id"]].append(r)
     arena_ids, arena_models = set(), []
     try:
@@ -399,20 +400,15 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
 def lock_due(db: Database, recent_hours: int | None = None) -> int:
     """Lock complete pre-post snapshots; daily runs also recover older missed locks."""
     now = now_iso()
-    sql = ("SELECT r.race_id, r.post_time FROM races r LEFT JOIN locks l ON l.race_id=r.race_id "
+    sql = ("SELECT r.race_id, (SELECT p.prediction_id FROM predictions p "
+           "WHERE p.race_id=r.race_id AND p.created_at < r.post_time "
+           f"AND {COMPLETE_PREDICTION} ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1) AS prediction_id "
+           "FROM races r LEFT JOIN locks l ON l.race_id=r.race_id "
            "WHERE l.race_id IS NULL AND r.post_time IS NOT NULL AND r.post_time <= ?")
     params = [now]
     if recent_hours is not None:
         sql += " AND r.post_time >= strftime('%Y-%m-%dT%H:%M:%fZ', ?, ?)"
         params.extend([now, f"-{recent_hours} hours"])
     due = db.query(sql, params)
-    n = 0
-    for d in due:
-        p = db.one("SELECT p.prediction_id FROM predictions p WHERE p.race_id=? AND p.created_at < ? "
-                   f"AND {COMPLETE_PREDICTION} ORDER BY p.created_at DESC, p.prediction_id DESC LIMIT 1", [d["race_id"], d["post_time"]])
-        if p:
-            db.insert("locks", {"race_id": d["race_id"], "prediction_id": p["prediction_id"]}, verb="INSERT OR IGNORE")
-            n += 1
-    return n
-
-
+    return db.insert_many("locks", (r for r in due if r["prediction_id"] is not None),
+                          verb="INSERT OR IGNORE")
