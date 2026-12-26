@@ -67,6 +67,7 @@ def job(db: Database, name: str, fn, *a, quiet: bool = False, **k):
     it wrote). ``quiet`` steps are logged only when they wrote something or failed; the
     monitor's own summary row records the rest."""
     started, before = now_iso(), db.rows_written
+    before_read = db.rows_read
     try:
         out = fn(*a, **k)
     except D1BudgetExceeded:
@@ -80,11 +81,15 @@ def job(db: Database, name: str, fn, *a, quiet: bool = False, **k):
     if not quiet or rows:
         _log_job(db, name, started, "ok", json.dumps(out, default=str)[:4000], rows)
     log.info("%s: %s", name, out)
+    log.info("%s D1 rows: +%s read, +%s written (command totals %s / %s)",
+             name, db.rows_read - before_read, rows, db.rows_read, db.rows_written)
     return out
 
 
 def deferred(what: str, s: dict) -> dict:
-    return {"deferred": what, "quota_level": s["level"], "quota_pct": s["pct"], "resumes": "next run below the level"}
+    return {"deferred": what, "quota_level": s["level"], "quota_pct": s["pct"],
+            "command_rows_read": s.get("command_rows_read"), "command_rows_written": s.get("command_rows_written"),
+            "resumes": "next run with sufficient budget"}
 
 
 def stats_stale(db: Database) -> bool:
@@ -295,25 +300,29 @@ def daily(db: Database) -> dict:
     out["news"] = (job(db, "news", news.refresh, db)
                    if quota.may(db, "background") else deferred("news poll", quota.status(db)))
     formfav = FormFav()
-    if formfav.key and quota.may(db, "standard"):
-        for day in (_shift(d, 1), d):
-            out[f"formfav_{day}"] = job(db, "formfav", lambda day=day: enrich_formfav(db, day, formfav, discover=True))
+    if formfav.key:
+        for day in (d, _shift(d, 1)):
+            out[f"formfav_{day}"] = (job(db, "formfav", lambda day=day: enrich_formfav(db, day, formfav, discover=True))
+                                      if quota.may(db, "standard") else deferred("form enrichment", quota.status(db)))
     for day in (d, _shift(d, 1)):
         out[f"news_events_{day}"] = (job(db, "news_events", news_events.refresh, db, day)
                                      if quota.may(db, "standard") else deferred("news events", quota.status(db)))
+    # Both predictions run after ingestion; lock/grade only write audit/settlement
+    # tables, so tomorrow can safely extend today's history instead of rereading it.
+    history_cache = {}
     out[f"predict_{d}"] = job(db, "predict", predict.predict_date, db, d, fresh=fresh,
-                              scope=quota.predict_scope(db))
+                              scope=quota.predict_scope(db), history_cache=history_cache)
     out["lock"] = job(db, "lock", predict.lock_due, db)
     out["grade"] = job(db, "grade", grading.grade_all, db)
     tomorrow = _shift(d, 1)
     out[f"predict_{tomorrow}"] = (job(db, "predict", predict.predict_date, db, tomorrow, fresh=fresh,
-                                       scope=quota.predict_scope(db))
+                                       scope=quota.predict_scope(db), history_cache=history_cache)
                                   if quota.may(db, "standard") else deferred("tomorrow's predictions", quota.status(db)))
     out["stats"] = (job(db, "stats", performance.refresh_stats, db)
                     if quota.may(db, "stats") else deferred("stats refresh", quota.status(db)))
     out["stables"] = job(db, "stables", stables.refresh, db) if quota.may(db, "background") else deferred("horse enrichment", quota.status(db))
-    if quota.may(db, "standard"):
-        out["integrations"] = job(db, "integrations", integrations.refresh, db, _shift(d, -1), d, _shift(d, 1))
+    out["integrations"] = (job(db, "integrations", integrations.refresh, db, _shift(d, -1), d, _shift(d, 1))
+                           if quota.may(db, "standard") else deferred("integration checks", quota.status(db)))
     out["quota"] = quota.status(db)
     return out
 
