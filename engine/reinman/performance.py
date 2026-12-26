@@ -105,7 +105,7 @@ def _group(rows, keyf):
     return g
 
 
-def calibration(db: Database, lock_rows: list[dict], bins: int = 10) -> list[dict]:
+def calibration(db: Database, lock_rows: list[dict], bins: int = 10, *, prediction_rows=None) -> list[dict]:
     lock_rows = [r for r in lock_rows if r["status"] in ("graded", "top1_scratched")]
     if not lock_rows:
         return []
@@ -114,11 +114,12 @@ def calibration(db: Database, lock_rows: list[dict], bins: int = 10) -> list[dic
     pid_to_race = {r["prediction_id"]: r["race_id"] for r in lock_rows}
     acc = [[0.0, 0.0, 0] for _ in range(bins)]
     ids = list(pid_to_race)
-    for i in range(0, len(ids), 90):
-        chunk = ids[i:i + 90]
-        q = f"SELECT prediction_id, program_number, win_prob FROM prediction_runners WHERE prediction_id IN ({','.join('?' * len(chunk))})"
-        for pr in db.query(q, chunk):
-            rid = pid_to_race[pr["prediction_id"]]
+    if prediction_rows is None:
+        prediction_rows = _prediction_rows(db, ids)
+    # Fixed ordering makes both standalone and shared-cache calculations reproducible.
+    for pid in sorted(ids):
+        for pr in prediction_rows.get(pid, []):
+            rid = pid_to_race[pid]
             e = entry(pr["program_number"])
             if e in scratched[rid]:
                 continue
@@ -133,41 +134,57 @@ def calibration(db: Database, lock_rows: list[dict], bins: int = 10) -> list[dic
     return out
 
 
-def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
+def _prediction_rows(db, ids):
+    out = defaultdict(list)
+    ids = sorted(set(ids))
+    for start in range(0, len(ids), 90):
+        batch = ids[start:start + 90]
+        marks = ",".join("?" for _ in batch)
+        for runner in db.query(
+            f"SELECT prediction_id, program_number, win_prob, odds_used, odds_source, market_prob "
+            f"FROM prediction_runners WHERE prediction_id IN ({marks}) ORDER BY prediction_id, program_number",
+            batch,
+        ):
+            out[runner["prediction_id"]].append(runner)
+    return out
+
+
+def _morning_line_rows(db, ids):
+    out = defaultdict(list)
+    ids = sorted(set(ids))
+    for start in range(0, len(ids), 90):
+        batch = ids[start:start + 90]
+        marks = ",".join("?" for _ in batch)
+        for runner in db.query(
+            f"SELECT race_id, program_number, ml_odds FROM runners WHERE scratched=0 AND race_id IN ({marks}) "
+            "ORDER BY race_id, program_number", batch,
+        ):
+            out[runner["race_id"]].append(runner)
+    return out
+
+
+def benchmarks(db: Database, lock_rows: list[dict], *, prediction_rows=None, morning_line_rows=None) -> dict:
     """Model vs morning-line favorite, public (tote) favorite and market probabilities."""
     model_w = ml_w = ml_n = pub_w = pub_n = 0
     ll_model, ll_market, ll_uniform = [], [], []
     graded = [r for r in lock_rows if r["status"] == "graded"]
-    runners_by_race = defaultdict(list)
-    runners_by_prediction = defaultdict(list)
-    for start in range(0, len(graded), 90):
-        batch = graded[start:start + 90]
-        marks = ",".join("?" for _ in batch)
-        for runner in db.query(
-            f"SELECT race_id, program_number, ml_odds FROM runners WHERE scratched=0 AND race_id IN ({marks}) "
-            "ORDER BY race_id, program_number",
-            [r["race_id"] for r in batch],
-        ):
-            runners_by_race[runner["race_id"]].append(runner)
-        for runner in db.query(
-            f"SELECT prediction_id, program_number, odds_used, odds_source, market_prob FROM prediction_runners "
-            f"WHERE prediction_id IN ({marks}) ORDER BY prediction_id, program_number",
-            [r["prediction_id"] for r in batch],
-        ):
-            runners_by_prediction[runner["prediction_id"]].append(runner)
+    runners_by_race = (morning_line_rows if morning_line_rows is not None else
+                       _morning_line_rows(db, [r["race_id"] for r in graded]))
+    runners_by_prediction = (prediction_rows if prediction_rows is not None else
+                             _prediction_rows(db, [r["prediction_id"] for r in graded]))
 
     for r in graded:
         details = json.loads(r["details"] or "{}")
         winners = set(details.get("winners", []))
         scratched = set(details.get("scratched", []))
         model_w += int(r["top1_finish"] == 1)
-        runners = runners_by_race[r["race_id"]]
+        runners = runners_by_race.get(r["race_id"], [])
         mls = [x for x in runners if x["ml_odds"] is not None]
         if runners and len(mls) == len(runners):
             ml_n += 1
             fav = min(mls, key=lambda x: x["ml_odds"])
             ml_w += int(entry(fav["program_number"]) in winners)
-        pr = [runner for runner in runners_by_prediction[r["prediction_id"]]
+        pr = [runner for runner in runners_by_prediction.get(r["prediction_id"], [])
               if entry(runner["program_number"]) not in scratched]
         live = [x for x in pr if x["odds_source"] == "live" and x["odds_used"] is not None]
         if live and len(live) == len(pr):
@@ -195,21 +212,27 @@ def benchmarks(db: Database, lock_rows: list[dict]) -> dict:
     }
 
 
-def compute(db: Database, track_id: str | None = None) -> dict:
+def _load_rows(db: Database, track_id: str | None = None):
     where = "WHERE r.track_id=?" if track_id else ""
     params = [track_id] if track_id else []
     picks = db.query(f"""SELECT g.*, p.confidence, p.model_version, p.decision, r.track_id, r.race_date, r.race_number,
         COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, r.surface, r.distance_yards,
         COALESCE(r.track_condition,'Unknown') AS track_condition, COALESCE(NULLIF(r.weather_desc,''),'Unknown') AS weather
         FROM grades g JOIN predictions p ON p.prediction_id=g.prediction_id JOIN races r ON r.race_id=g.race_id
-        {where} ORDER BY r.post_time""", params)
+        {where} ORDER BY r.post_time, g.race_id""", params)
     wagers = db.query(f"""SELECT w.wager_id, w.wager_type, w.cost, w.ev, w.est_prob, wg.status, wg.payout, wg.graded_at,
         p.confidence, p.model_version, r.track_id, r.race_date, r.surface, r.distance_yards,
         COALESCE(r.race_class, r.race_type, 'Unknown') AS race_class, COALESCE(r.track_condition,'Unknown') AS track_condition, COALESCE(NULLIF(r.weather_desc,''),'Unknown') AS weather,
         (SELECT odds_used FROM prediction_runners pr WHERE pr.prediction_id=w.prediction_id
             AND pr.program_number=w.selection) AS sel_odds
         FROM wager_grades wg JOIN wagers w ON w.wager_id=wg.wager_id JOIN predictions p ON p.prediction_id=w.prediction_id
-        JOIN races r ON r.race_id=w.race_id {where} ORDER BY wg.graded_at""", params)
+        JOIN races r ON r.race_id=w.race_id {where} ORDER BY wg.graded_at, w.wager_id""", params)
+    return picks, wagers
+
+
+def compute(db: Database, track_id: str | None = None, *, rows=None,
+            prediction_rows=None, morning_line_rows=None) -> dict:
+    picks, wagers = _load_rows(db, track_id) if rows is None else rows
     by = {
         "track": lambda r: r["track_id"], "race_class": lambda r: r["race_class"],
         "distance": lambda r: _dist_band(r["distance_yards"]), "surface": lambda r: _surface(r["surface"]),
@@ -246,7 +269,8 @@ def compute(db: Database, track_id: str | None = None) -> dict:
         "picks": pick_metrics(picks), "wagers": wager_metrics(wagers),
         "pick_breakdowns": pick_breakdowns, "wager_breakdowns": wager_breakdowns,
         "selection_ranking": ranking, "pl_series": series,
-        "calibration": calibration(db, picks), "benchmarks": benchmarks(db, picks),
+        "calibration": calibration(db, picks, prediction_rows=prediction_rows),
+        "benchmarks": benchmarks(db, picks, prediction_rows=prediction_rows, morning_line_rows=morning_line_rows),
     }
     diagnostics = [
         (row, detail)
@@ -302,10 +326,19 @@ def drift(picks: list[dict], window: int = 300) -> dict:
 
 def refresh_stats(db: Database) -> dict:
     """Recompute the performance pages; only caches whose numbers changed are written."""
-    overall = compute(db)
+    picks, wagers = _load_rows(db)
+    prediction_rows = _prediction_rows(db, [r["prediction_id"] for r in picks
+                                           if r["status"] in ("graded", "top1_scratched")])
+    morning_line_rows = _morning_line_rows(db, [r["race_id"] for r in picks if r["status"] == "graded"])
+    shared = {"prediction_rows": prediction_rows, "morning_line_rows": morning_line_rows}
+    overall = compute(db, rows=(picks, wagers), **shared)
     rows = [{"key": "overall", "json": json.dumps(overall, sort_keys=True), "computed_at": _now()}]
-    tracks = [r["track_id"] for r in db.query("SELECT DISTINCT r.track_id FROM grades g JOIN races r ON r.race_id=g.race_id")]
-    rows += [{"key": f"track:{t}", "json": json.dumps(compute(db, t), sort_keys=True), "computed_at": _now()} for t in tracks]
+    by_track_picks = _group(picks, lambda r: r["track_id"])
+    by_track_wagers = _group(wagers, lambda r: r["track_id"])
+    tracks = sorted(by_track_picks)
+    rows += [{"key": f"track:{t}", "json": json.dumps(compute(db, t,
+              rows=(by_track_picks[t], by_track_wagers.get(t, [])), **shared), sort_keys=True),
+              "computed_at": _now()} for t in tracks]
     existing = {(r["key"],): r for r in db.query("SELECT key, json FROM stats_cache")}
     written = db.sync("stats_cache", rows, key=["key"], existing=existing, ignore=("computed_at",))
     if not written["inserted"] and not written["updated"]:

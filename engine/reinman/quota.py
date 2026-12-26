@@ -52,6 +52,11 @@ STOPS_AT = {"standard": "emergency", "background": "defer", "bulk": "pause_bulk"
 D1_OPTIONAL_LIMITS = {"background": (45, 55), "bulk": (50, 60), "standard": (55, 65),
                       "stats": (60, 70)}
 
+# Optional work must also leave room within the unchanged per-command guard.
+# Inputs are D1's measured statement rows, not guessed race counts.
+D1_PROCESS_LIMITS = {"background": (300_000, 10_000), "bulk": (350_000, 12_000),
+                     "standard": (400_000, 14_000), "stats": (420_000, 15_000)}
+
 _cache: dict = {}
 
 
@@ -90,7 +95,8 @@ def status(db: Database, refresh: bool = False) -> dict:
     return {"date": day, "rows_written": used, "limit": DAILY_LIMIT, "pct": round(100 * pct, 1),
             "write_pct": round(100 * write_pct, 1), "rows_read": read_used,
             "read_limit": DAILY_READ_LIMIT, "read_pct": round(100 * read_pct, 1),
-            "read_source": read_source, "level": _level(pct), "source": source}
+            "read_source": read_source, "level": _level(pct), "source": source,
+            "command_rows_read": db.rows_read, "command_rows_written": db.rows_written}
 
 
 def _measure(db: Database, day: str) -> dict:
@@ -121,6 +127,10 @@ def may(db: Database, kind: str) -> bool:
 
 
 def _allowed(db: Database, kind: str, s: dict) -> bool:
+    if isinstance(db, D1Database):
+        read_cap, write_cap = D1_PROCESS_LIMITS[kind]
+        if db.rows_read >= read_cap or db.rows_written >= write_cap:
+            return False
     if isinstance(db, D1Database) or os.getenv("REINMAN_READ_QUOTA_USED") is not None:
         read_stop, write_stop = D1_OPTIONAL_LIMITS[kind]
         if s["read_pct"] >= read_stop or s["write_pct"] >= write_stop:

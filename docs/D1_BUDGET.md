@@ -125,3 +125,22 @@ A known daily cap **before** daily or tomorrow starts is reported as deferred
 or coverage unavailable, not a zero-race day. The deferred daily step skips
 R2 reconciliation. A cap or unexpected error after either job starts still
 fails the run; it must not be mistaken for complete work.
+
+## Avoid repeated reads in the daily cycle
+
+The daily and monitor commands now report each stage's measured D1 read/write
+delta and cumulative command usage to the Actions log. The existing 600,000
+read / 20,000 write command guard and 3.5M / 75K account guard are unchanged.
+Optional work also reserves command capacity: background (300k reads / 10k
+writes), bulk (350k / 12k), standard (400k / 14k), and statistics (420k / 15k).
+Crossing either optional threshold postpones that work before starting it;
+genuine errors and interruptions after starting daily work still fail closed.
+Today's predictions, locks and grading remain essential.
+
+A serialized daily cycle reuses the historical input already read for today's
+predictions, extending it strictly with today's data for tomorrow. Standalone
+prediction calls still build history normally. Performance refresh reads graded
+inputs and prediction/market runners once, then computes the same overall and
+per-track reports in memory; no historical records or evaluation rules are
+removed. Optional reports that cannot fit are deferred rather than consuming
+the remaining live-race allowance.

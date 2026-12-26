@@ -736,3 +736,22 @@ def test_daily_only_defers_prestart_cap(monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "ensure_baseline", lambda _: cap())
     monkeypatch.setattr("sys.argv", ["reinman", "daily"])
     assert cli.entrypoint() == 1
+
+
+def test_d1_process_reserve_defers_optional_work_but_not_raceday(monkeypatch):
+    from reinman.db import D1Database
+    db = D1Database("account", "db", "token")
+    monkeypatch.setenv("REINMAN_QUOTA_USED", "100")
+    monkeypatch.setenv("REINMAN_READ_QUOTA_USED", "100")
+    db.rows_read = 421_000
+    assert not quota.may(db, "stats")
+    assert not quota.may(db, "standard")
+    assert not quota.may(db, "background")
+    assert quota.may(db, "critical")
+    db.rows_read = 0
+    db.rows_written = 15_000
+    assert not quota.may(db, "stats")
+    assert quota.may(db, "critical")
+    db.rows_written = 0
+    assert quota.may(db, "stats")
+    assert quota.may(db, "standard")

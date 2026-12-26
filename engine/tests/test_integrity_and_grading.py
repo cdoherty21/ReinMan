@@ -374,3 +374,73 @@ def test_lock_batches_due_races_without_changing_snapshots(db, monkeypatch):
     assert (len(queries), len(writes)) == (1, 1)
     assert query("SELECT race_id,prediction_id FROM locks ORDER BY race_id") == expected
     assert predict.lock_due(db, recent_hours=24) == 0
+
+
+def test_stats_refresh_shares_runner_reads_across_tracks(db, monkeypatch):
+    for track in ("AQU", "GP", "TAM"):
+        ingest.store_card(db, _card(_future(3600), track=track), "fixture")
+    assert predict.predict_date(db, "2026-11-24")["snapshots_written"] == 3
+    post, clock = _future(1800), _future(3600)
+    db.execute("UPDATE races SET post_time=?", [post])
+    monkeypatch.setattr(predict, "now_iso", lambda: clock)
+    assert predict.lock_due(db) == 3
+    for track in ("AQU", "GP", "TAM"):
+        pred = db.one("SELECT * FROM predictions WHERE race_id=?", [f"{track}-20261124-1"])
+        top = pred["top1"]
+        db.insert("wagers", {"prediction_id": pred["prediction_id"], "race_id": pred["race_id"],
+                            "legs": [pred["race_id"]], "wager_type": "WIN", "structure": "straight",
+                            "selection": top, "combos": 1, "base_amount": 2., "cost": 2., "est_prob": .4})
+        fins = [{"program_number": str(i), "horse_name": f"Horse 1-{i}", "finish_position": i,
+                 "win_payoff": 5. if i == 1 else None} for i in range(1, 5)]
+        ingest.store_results(db, {"track_id": track, "race_date": "2026-11-24"}, [_result(fins)], "fixture")
+    assert grading.grade_all(db)["predictions_graded"] == 3
+    expected = {"overall": performance.compute(db)}
+    expected.update({f"track:{track}": performance.compute(db, track) for track in ("AQU", "GP", "TAM")})
+    queries = []
+    original = db.query
+
+    def record(sql, params=()):
+        queries.append(sql)
+        return original(sql, params)
+
+    monkeypatch.setattr(db, "query", record)
+    assert performance.refresh_stats(db)["tracks"] == 3
+    actual = {r["key"]: json.loads(r["json"]) for r in original("SELECT key,json FROM stats_cache")}
+    assert actual == expected
+    assert sum("FROM prediction_runners WHERE prediction_id IN" in q for q in queries) == 1
+    assert sum("FROM runners WHERE scratched=0 AND race_id IN" in q for q in queries) == 1
+    assert sum("FROM grades g JOIN predictions" in q for q in queries) == 1
+    assert sum("FROM wager_grades wg JOIN wagers" in q for q in queries) == 1
+
+
+def test_adjacent_day_history_matches_full_rebuild_without_rereads(db, monkeypatch):
+    import numpy as np
+    from reinman import features
+    for d in ("2026-11-23", "2026-11-24", "2026-11-25"):
+        ingest.store_card(db, _card(_future(3600), d=d), "fixture")
+    for d in ("2026-11-23", "2026-11-24"):
+        fins = [{"program_number": str(i), "horse_name": f"Horse 1-{i}", "finish_position": i}
+                for i in range(1, 5)]
+        ingest.store_results(db, {"track_id": "AQU", "race_date": d}, [_result(fins)], "fixture")
+    today = features.build_history(db, "2026-11-24")
+    race = db.one("SELECT * FROM races WHERE race_date='2026-11-24'")
+    runners = db.query("SELECT * FROM runners WHERE race_id=? ORDER BY program_number", [race["race_id"]])
+    features.featurize_race(today, race, runners)  # emulate today's analysis before reusing history
+    expected = features.build_history(db, "2026-11-25")
+    queries = []
+    original = db.query
+
+    def record(sql, params=()):
+        queries.append((sql, list(params)))
+        return original(sql, params)
+
+    monkeypatch.setattr(db, "query", record)
+    extended = features.build_history(db, "2026-11-25", previous=("2026-11-24", today))
+    upcoming = db.one("SELECT * FROM races WHERE race_date='2026-11-25'")
+    field = db.query("SELECT * FROM runners WHERE race_id=? ORDER BY program_number", [upcoming["race_id"]])
+    a, ea = features.featurize_race(expected, upcoming, field)
+    b, eb = features.featurize_race(extended, upcoming, field)
+    np.testing.assert_allclose(a, b, equal_nan=True)
+    assert ea == eb
+    assert not any("historical_winners" in sql or "chart_lines" in sql for sql, _ in queries)
+    assert any(args == ["2026-11-24", "2026-11-24"] for _, args in queries)

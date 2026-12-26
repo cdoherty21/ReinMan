@@ -692,10 +692,20 @@ def _news_caution(db: Database) -> dict:
     return load_caution(db)
 
 
-def build_history(db: Database, before: str) -> HistoryBuilder:
-    h = HistoryBuilder(chart=_chart_lines(db), winner_archive=historical.load(db),
-                       news_caution=_news_caution(db))
-    races, runners, fin, _ = load_races(db, end=_sub_days(before, 1), include_payoffs=False)
+def build_history(db: Database, before: str, *, previous: tuple[str, HistoryBuilder] | None = None) -> HistoryBuilder:
+    """Build strictly pre-date history; optionally extend the immediately prior date.
+
+    The caller may reuse a history only within one serialized daily cycle, after
+    card/result/document/news ingestion has finished and without intervening edits to
+    that source data. Loading today's incremental rows is sufficient for tomorrow.
+    """
+    if previous is not None and previous[0] == _sub_days(before, 1):
+        start, h = previous
+    else:
+        start = None
+        h = HistoryBuilder(chart=_chart_lines(db), winner_archive=historical.load(db),
+                           news_caution=_news_caution(db))
+    races, runners, fin, _ = load_races(db, start=start, end=_sub_days(before, 1), include_payoffs=False)
     for rid, race in races.items():
         h.add_programs(race, runners[rid])
         if race["status"] == "official" and fin.get(rid):
