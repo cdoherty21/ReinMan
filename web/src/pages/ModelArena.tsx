@@ -99,7 +99,7 @@ export function ModelArena({ models, arena, reload }: { models: ArenaModel[]; ar
           </tr>)}</tbody>
         </table></div>
       </details>}
-      <p className="small muted">* Challenger vs. champion on the exact same races and pre-post snapshot. Negative log loss difference favors the challenger. Historical tests and unmatched fields don’t count. The crown changes only after the separate promotion test.</p>
+      <p className="small muted">* Challenger vs. champion on the exact same races and pre-post snapshot. Negative log loss difference favors the challenger. Historical tests and unmatched fields don’t count. Accuracy is diagnostic: automatic accuracy-only promotion is held while prospective profitability is evaluated.</p>
     </section>
   );
 }

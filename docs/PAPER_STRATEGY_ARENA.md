@@ -1,6 +1,6 @@
 # Prospective profitability competition (paper-v1)
 
-The existing king and live model accuracy arena remain intact. This separate experiment
+The existing king and live model accuracy arena remain intact. Scheduled or CLI training continues fitting and evaluating new candidates, but automatic accuracy-only promotions and rollbacks are held; log-loss alone does not establish profitability. This separate experiment
 asks a different question: can a strategy return more money than it hypothetically
 stakes, and outperform the race-day market favorite on matched bets? There is no
 payment, bookmaker integration, real wagering or automatic promotion.

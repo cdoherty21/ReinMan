@@ -331,7 +331,8 @@ function Models() {
             : "Insufficient training or validation data"
           : evaluation.event === "promoted" ? "Candidate promoted"
           : evaluation.event === "rolled_back" ? "Previous champion restored"
-          : evaluation.event === "promotion_deferred" ? "Champion changed during evaluation"
+          : evaluation.event === "promotion_deferred" ? (typeof readiness?.promotion_reason === "string"
+            ? "Accuracy qualified; awaiting prospective profitability evidence" : "Champion changed during evaluation")
           : "Champion retained"}
         {typeof readiness?.race_days === "number" && ` · ${readiness.race_days} usable race days`}
         {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}

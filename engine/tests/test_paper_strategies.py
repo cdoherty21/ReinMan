@@ -227,3 +227,26 @@ def test_dead_heat_and_conflicting_payout_are_not_guessed(db):
     fake.payoffs = [{"wager_type":"WIN","winning_numbers":"1","base_amount":2,"payoff_amount":8}]
     assert paper.settle_choices(row,fake,False) is None
     assert paper.settle_choices(row,fake,True)["favorite"]["status"] == "unpriced"
+
+
+@pytest.mark.parametrize("candidate_wins", [True,False])
+def test_accuracy_training_never_changes_live_king_under_paper_policy(db, monkeypatch, candidate_wins):
+    from reinman import train, registry
+    start = datetime(2025,1,1)
+    samples = [SimpleNamespace(race_date=(start+timedelta(days=d)).date().isoformat(),runners=[None]*4)
+               for d in range(20) for _ in range(30)]
+    candidate = SimpleNamespace(gbm=None)
+    monkeypatch.setattr(train,"build_dataset",lambda db,end=None:samples)
+    monkeypatch.setattr(train,"fit_candidate",lambda *_:(candidate,{"logit":{"features":[],"beta":[]}}))
+    def evaluate(model, cohort):
+        loss = (.5 if candidate_wins else 1.5) if model is candidate else 1.0
+        return {"per_race_ll":[loss]*len(cohort),"ece":.01,"log_loss":loss}
+    monkeypatch.setattr(train,"evaluate",evaluate)
+    monkeypatch.setattr(train,"evaluate_rollback",lambda *_:pytest.fail("accuracy-only rollback is held"))
+    result = train.train_and_maybe_promote(db)
+    assert result["status"] == ("promotion_deferred" if candidate_wins else "rejected")
+    assert db.scalar("SELECT model_version FROM models WHERE status='champion'") == registry.BASELINE_VERSION
+    assert db.scalar("SELECT status FROM models WHERE model_version=?", [result["version"]]) == (
+        "candidate" if candidate_wins else "rejected")
+    if candidate_wins:
+        assert "profitability" in result["promotion_reason"]

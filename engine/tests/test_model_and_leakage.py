@@ -66,7 +66,7 @@ def test_trained_model_beats_baseline_out_of_sample(world_db):
 
 def test_promotion_gate_and_audit_trail(world_db, monkeypatch):
     monkeypatch.setattr(train, "POLICY", Policy(min_train_races=500, min_valid_races=100))
-    out = train.train_and_maybe_promote(world_db)
+    out = train.train_and_maybe_promote(world_db, allow_accuracy_promotion=True)
     assert out["status"] in ("promoted", "rejected")
     events = world_db.query("SELECT event FROM model_events ORDER BY id")
     assert [e["event"] for e in events][-1] == out["status"]
