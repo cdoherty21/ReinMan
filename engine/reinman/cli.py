@@ -270,7 +270,9 @@ def monitor(db: Database) -> dict:
     out["news_events"] = (job(db, "news_events", news_events.refresh, db, d, quiet=True)
                           if quota.may(db, "standard") else deferred("news events", quota.status(db)))
     out["predict"] = job(db, "predict", predict.predict_date, db, d, out["ingest"]["changed_races"],
-                         fresh=fresh, scope=quota.predict_scope(db), quiet=True)
+                         fresh=fresh, scope=quota.predict_scope(db), quiet=True,
+                         use_monitor_cache=isinstance(db, D1Database) and
+                         os.environ.get("REINMAN_MONITOR_HISTORY_CACHE", "1") != "0")
     out["grade"] = job(db, "grade", grading.grade_all, db, quiet=True)
     if not quota.may(db, "stats"):
         out["stats"] = deferred("stats refresh", quota.status(db))

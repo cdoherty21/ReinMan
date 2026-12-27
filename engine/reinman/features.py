@@ -659,13 +659,13 @@ def load_races(db: Database, start: str | None = None, end: str | None = None,
     return races, runners, fin, pay
 
 
-def _chart_lines(db: Database, *, ensure: bool = True) -> dict:
+def _chart_lines(db: Database, *, ensure: bool = True, use_cache: bool = False) -> dict:
     """Result-chart lines by horse, with Rein Man's own speed and pace figures added in
     memory (figures.py; nothing is written). Lines stored before fractions were kept get
     them from the race's official result."""
     from .charts import load_lines
     from .ingest import race_id_for
-    lines = load_lines(db, ensure=ensure)
+    lines = load_lines(db, ensure=ensure, use_cache=use_cache)
     missing = {race_id_for(ln["track"], ln["date"], ln["race_number"])
                for group in lines.values() for ln in group
                if not ln.get("fractions") and ln.get("track") and ln.get("date") and ln.get("race_number")}
@@ -692,24 +692,41 @@ def _news_caution(db: Database) -> dict:
     return load_caution(db)
 
 
-def build_history(db: Database, before: str, *, previous: tuple[str, HistoryBuilder] | None = None) -> HistoryBuilder:
+def build_history(db: Database, before: str, *, previous: tuple[str, HistoryBuilder] | None = None,
+                  use_monitor_cache: bool = False) -> HistoryBuilder:
     """Build strictly pre-date history; optionally extend the immediately prior date.
 
     The caller may reuse a history only within one serialized daily cycle, after
     card/result/document/news ingestion has finished and without intervening edits to
     that source data. Loading today's incremental rows is sufficient for tomorrow.
     """
+    from .history_cache import available, read_through
+    cached = use_monitor_cache and available(db)
     if previous is not None and previous[0] == _sub_days(before, 1):
         start, h = previous
     else:
         start = None
-        h = HistoryBuilder(chart=_chart_lines(db), winner_archive=historical.load(db),
+        h = HistoryBuilder(chart=_chart_lines(db, use_cache=cached),
+                           winner_archive=historical.load(db, use_cache=cached),
                            news_caution=_news_caution(db))
-    races, runners, fin, _ = load_races(db, start=start, end=_sub_days(before, 1), include_payoffs=False)
-    for rid, race in races.items():
-        h.add_programs(race, runners[rid])
-        if race["status"] == "official" and fin.get(rid):
-            h.add_race(race, runners[rid], fin[rid])
+
+    def add(rows):
+        races, runners, fin, _ = rows
+        # JSON round-trip removes defaultdict behavior; explicit default is identical.
+        for rid, race in races.items():
+            entries = runners.get(rid, [])
+            h.add_programs(race, entries)
+            if race["status"] == "official" and fin.get(rid):
+                h.add_race(race, entries, fin[rid])
+
+    if cached and start is None:
+        # Yesterday is still being settled and enriched. Read it fresh on EVERY run.
+        # Earlier dates are cached only while atomic source-table invalidation permits.
+        cutoff = _sub_days(before, 1)
+        add(read_through(db, "races", cutoff,
+                         lambda: load_races(db, end=_sub_days(cutoff, 1), include_payoffs=False)))
+        start = cutoff
+    add(load_races(db, start=start, end=_sub_days(before, 1), include_payoffs=False))
     return h
 
 
