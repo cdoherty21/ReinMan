@@ -9,7 +9,7 @@ from datetime import timedelta
 import numpy as np
 
 from .config import POLICY
-from . import model_arena, news, news_events, pace as pace_simulation
+from . import model_arena, paper_strategies, news, news_events, pace as pace_simulation
 from .db import D1BudgetExceeded, Database
 from .features import build_history, data_coverage, featurize_race, projected_pace
 from .models import Ensemble
@@ -153,7 +153,7 @@ def analyze_race(db: Database, h, model_version: str, model, artifact: dict, rac
                                "events": [(e["program_number"], e["kind"], e["url"], e["confirmed"]) for e in events]})
     return {"race": race, "selection": sel, "runners": runner_rows, "wagers": wagers, "p": p, "q": q,
             "progs": progs, "pace": pace, "inputs_hash": inputs_hash,
-            **({"market": market, "features": X} if arena else {}),
+            **({"market": market, "features": X, "ml": ml} if arena else {}),
             "early_calls": early_calls, "lambdas": lambdas,
             "data_notes": {"unavailable": unavailable, "coverage": {"runners": len(live), "factors": coverage},
                            "odds_basis": "live" if market is live_odds else
@@ -341,12 +341,17 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
                 arena_models = model_arena.challengers(db, version)
     except D1BudgetExceeded:
         log.warning("Arena capture deferred: D1 reserve")
+    paper_ids = set()
+    try:
+        paper_ids = paper_strategies.eligible(db, races, fresh or {}, now)
+    except D1BudgetExceeded:
+        log.warning("Paper capture deferred: D1 reserve")
     analyses: dict[str, dict] = {}
     for race in races:
         if only_changed and changed is not None and race["race_id"] not in changed:
             continue
         a = analyze_race(db, h, version, model, artifact, race, runners[race["race_id"]], fresh,
-                         arena=bool(arena_models and race["race_id"] in arena_ids))
+                         arena=bool((arena_models and race["race_id"] in arena_ids) or race["race_id"] in paper_ids))
         if a:
             analyses[race["race_id"]] = a
     # multi-race tickets: attach to the first leg's snapshot
@@ -398,6 +403,14 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
         model_arena.record(db, arena_rows)
     except D1BudgetExceeded:
         log.warning("Arena capture deferred: D1 reserve")
+    paper_rows = [r for rid in sorted(paper_ids.intersection(analyses))
+                  if (r := paper_strategies.snapshot(analyses[rid], version)) is not None]
+    try:
+        paper_written = paper_strategies.record(db, paper_rows)
+        if paper_written:
+            log.info("Paper strategy races captured: %d (ten paper decisions each; no real wagers)", paper_written)
+    except D1BudgetExceeded:
+        log.warning("Paper capture deferred: D1 reserve")
     return {"model_version": version, "races_analyzed": len(analyses), "snapshots_written": written,
             "unchanged_not_stored": len(analyses) - written - held, "held_for_quota": held}
 

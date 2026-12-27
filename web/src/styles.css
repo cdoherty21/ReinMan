@@ -732,3 +732,5 @@ a, button, select, input, label, summary { touch-action: manipulation; }
 .arena-king h3 { margin: .2rem 0; }
 .arena-countdown { margin-top: .85rem; }
 .arena-countdown [role=timer] { font-variant-numeric: tabular-nums; font-weight: 700; }
+.paper-filters { display:flex; flex-wrap:wrap; gap: .65rem 1.25rem; margin: .8rem 0; }
+.paper-filters label { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; }

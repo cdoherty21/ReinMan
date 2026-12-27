@@ -5,6 +5,7 @@ import { api, fmtDate, money, pct, signedPct, stamp, todayET, useApi, wagerLabel
 import { HorseSelection, Empty, ErrorBox, Loading } from "./common";
 import { CalibrationChart, PLChart } from "./Charts";
 import { ModelArena, type Arena } from "./ModelArena";
+import { PaperStrategyArena, type PaperArenaData } from "./PaperStrategyArena";
 
 type PickM = {
   races: number; graded: number; no_contest: number; top1_scratched: number; wins: number; win_pct: number | null;
@@ -70,7 +71,7 @@ function PerformanceOverview() {
           <p className="muted">
             Every locked selection, graded against official results. {data?.computed_at ? `Updated ${stamp(data.computed_at)}.` : ""}
           </p>
-          <a className="small" href="#model-arena">Live Model Leaderboard ↓</a>
+          <a className="small" href="#paper-arena">Profitability competition ↓</a> · <a className="small" href="#model-arena">Live Model Leaderboard ↓</a>
         </div>
         <div>
           <TrackSearch tracks={directory?.tracks ?? data?.tracks ?? []} selected={track} onSelect={setTrack} />
@@ -305,13 +306,14 @@ function SettleButton({ id, onDone }: { id: number; onDone: () => void }) {
 type Model = { model_version: string; created_at: string; kind: string; status: string; train_window: string | null; metrics: Record<string, unknown> | null; notes: string | null };
 
 function Models() {
-  const { data, error, reload } = useApi<{ arena?: Arena; models: Model[]; events: { id: number; at: string; model_version: string | null; event: string; details: Record<string, unknown> }[]; backtests: { id: number; at: string; test_window: string; metrics: { races: number; mean: Record<string, number | null>; bets: Record<string, { n: number; roi: number | null }> } }[] }>("/api/models");
+  const { data, error, reload } = useApi<{ arena?: Arena; paper?: PaperArenaData; models: Model[]; events: { id: number; at: string; model_version: string | null; event: string; details: Record<string, unknown> }[]; backtests: { id: number; at: string; test_window: string; metrics: { races: number; mean: Record<string, number | null>; bets: Record<string, { n: number; roi: number | null }> } }[] }>("/api/models");
   const status = useApi<{ jobs: { id: number; job: string; started_at: string; status: string; details: string | null }[]; counts: Record<string, number | string | null>; champion: { model_version: string } | null }>("/api/status");
   const evaluation = data?.events.find((event) =>
     ["training_skipped", "promoted", "rejected", "rolled_back", "promotion_deferred"].includes(event.event));
   const readiness = evaluation?.details;
   return (
     <>
+    {data && <PaperStrategyArena data={data.paper} reload={reload} />}
     {data?.arena && <ModelArena models={data.models} arena={data.arena} reload={reload} />}
     <section className="card">
       <h2>Model Learning &amp; Audit</h2>
@@ -329,7 +331,8 @@ function Models() {
             : "Insufficient training or validation data"
           : evaluation.event === "promoted" ? "Candidate promoted"
           : evaluation.event === "rolled_back" ? "Previous champion restored"
-          : evaluation.event === "promotion_deferred" ? "Champion changed during evaluation"
+          : evaluation.event === "promotion_deferred" ? (typeof readiness?.promotion_reason === "string"
+            ? "Accuracy qualified; awaiting prospective profitability evidence" : "Champion changed during evaluation")
           : "Champion retained"}
         {typeof readiness?.race_days === "number" && ` · ${readiness.race_days} usable race days`}
         {typeof readiness?.races === "number" && ` · ${readiness.races.toLocaleString()} usable races`}

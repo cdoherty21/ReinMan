@@ -143,3 +143,25 @@ test("the live leaderboard crowns the official model and counts down to the next
   await page.clock.fastForward(91_000);
   await expect(board.getByRole("timer")).toHaveText("Scheduled check due");
 });
+
+test("profitability competition shows ten paper strategies before results and opens the audit ledger on mobile", async ({page})=>{
+  await page.setViewportSize({width:390,height:820});
+  await page.route("**/api/**", async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(path==="/api/session")return route.fulfill({json:{authenticated:true,authRequired:true}});
+    if(path==="/api/performance")return route.fulfill({json:{computed_at:null,stats:null,tracks:[]}});
+    if(path==="/api/status")return route.fulfill({json:{counts:{},jobs:[],champion:null}});
+    if(path==="/api/models")return route.fulfill({json:{models:[],events:[{id:1,at:"2026-12-27T19:00:00Z",event:"promotion_deferred",model_version:"shadow",details:{promotion_reason:"accuracy passed; prospective profitability evidence and review required"}}],backtests:[],paper:{ready:true,summary:null,pending:0,recent:[]}}});
+    return route.fulfill({status:404,json:{}});
+  });
+  await page.goto("/performance");
+  const arena=page.getByRole("region",{name:"Profitability competition"});
+  await expect(arena.getByRole("heading",{name:"No proven profitable strategy yet"})).toBeVisible();
+  await expect(arena.getByRole("row")).toHaveCount(11);
+  await expect(page.getByText(/Accuracy qualified; awaiting prospective profitability evidence/)).toBeVisible();
+  await expect(arena.getByRole("row", { name: /Speed figures/ })).toBeVisible();
+  await arena.getByText("Explore strategy breakdowns and individual paper bets").click();
+  await arena.getByRole("combobox",{name:"Paper strategy"}).selectOption("speed");
+  await expect(arena.getByText("No paper opportunities recorded yet.")).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth+1)).toBeTruthy();
+});

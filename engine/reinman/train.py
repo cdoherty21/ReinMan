@@ -1,13 +1,14 @@
-"""Continuous learning: train candidates, validate out-of-sample, promote or reject.
+"""Continuous learning: train candidates, validate out-of-sample, retain or reject.
 
 Chronological protocol (no shuffling, no look-ahead):
     train  : races before  T_valid
     valid  : races in [T_valid, T_test)  — early stopping, blend weights, λ fit
     test   : races in [T_test, end]      — untouched until the promotion decision
-A candidate replaces the champion only if, on the *same* test races, its mean
-log-loss is lower and a paired bootstrap 95% interval of the difference excludes
-zero, and calibration error is not materially worse. Every decision is written to
-the append-only ``model_events`` audit trail.
+Accuracy screening requires lower mean log loss on the same test races, a
+paired bootstrap 95% interval excluding zero, and non-inferior calibration.
+The profitability-first production policy retains accuracy-qualified candidates in
+shadow mode rather than changing the official champion without prospective profit
+evidence. Every decision is written to the append-only model_events audit trail.
 """
 from __future__ import annotations
 
@@ -151,7 +152,15 @@ def refresh(db: Database) -> dict:
     return {"status": "insufficient_data", **coverage, "required": required,
             "race_days_required": MIN_RACE_DAYS}
 
-def train_and_maybe_promote(db: Database, end: str | None = None, force_register: bool = False) -> dict:
+def train_and_maybe_promote(db: Database, end: str | None = None, force_register: bool = False,
+                            *, allow_accuracy_promotion: bool = False) -> dict:
+    """Fit and evaluate forward-only challengers.
+
+    Routine training is shadow-only under the profitability-first policy.
+    An accuracy/calibration win is not evidence of net pari-mutuel profit.
+    The explicit legacy accuracy-only switch is retained for controlled tests;
+    the scheduled/manual CLI never enables it.
+    """
     samples = build_dataset(db, end=end)
     min_train, min_holdout, required = training_thresholds()
     days = len({s.race_date for s in samples})
@@ -203,7 +212,11 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     evidence = {**readiness, "ll_diff": diff, "ci": [lo, hi], "ece_candidate": cm["ece"], "ece_champion": hm["ece"],
                 "test_races": len(test), "test_days": len(fresh_days), "bootstrap_unit": "race_date"}
     if hi < 0 and cm["ece"] <= hm["ece"] + 0.01:
-        if promote(db, version, evidence, expected_champion=champ_version):
+        if not allow_accuracy_promotion:
+            status = "promotion_deferred"
+            evidence["promotion_reason"] = "accuracy passed; prospective profitability evidence and review required"
+            log_event(db, version, status, {**evidence, "expected_champion": champ_version})
+        elif promote(db, version, evidence, expected_champion=champ_version):
             status = "promoted"
         else:
             status = "promotion_deferred"
@@ -211,7 +224,7 @@ def train_and_maybe_promote(db: Database, end: str | None = None, force_register
     else:
         reject(db, version, evidence)
         status = "rejected"
-        restored = evaluate_rollback(db, champ_version, hm, test)
+        restored = evaluate_rollback(db, champ_version, hm, test) if allow_accuracy_promotion else None
         if restored:
             return {"status": "rolled_back", "version": version, "restored_version": restored, **evidence}
     return {"status": status, "version": version, **evidence}
