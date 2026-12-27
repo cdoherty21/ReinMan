@@ -293,12 +293,18 @@ def apply(db: Database, text: str, filename: str | None = None, document_id: int
             "chart_lines": lines, "skipped": skipped}
 
 
-def load_lines(db: Database, *, ensure: bool = True) -> dict[str, list[dict]]:
+def load_lines(db: Database, *, ensure: bool = True, use_cache: bool = False) -> dict[str, list[dict]]:
     """horse_key -> chart lines, for the feature builder (which filters by date)."""
     if ensure:
         ensure_table(db)
     out: dict[str, list[dict]] = {}
-    for row in db.query("SELECT horse_key, data, document_id FROM chart_lines"):
+    fetch = lambda: db.query("SELECT horse_key, data, document_id FROM chart_lines")
+    if use_cache:
+        from .history_cache import read_through
+        rows = read_through(db, "charts", "", fetch)
+    else:
+        rows = fetch()
+    for row in rows:
         out.setdefault(row["horse_key"], []).append(dict(json.loads(row["data"]), document_id=row["document_id"]))
     return out
 

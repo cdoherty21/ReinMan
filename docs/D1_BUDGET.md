@@ -144,3 +144,35 @@ inputs and prediction/market runners once, then computes the same overall and
 per-track reports in memory; no historical records or evaluation rules are
 removed. Optional reports that cannot fit are deferred rather than consuming
 the remaining live-race allowance.
+
+## Cross-run historical query cache (migration 0112)
+
+The race-day monitor used to re-fetch the historical corpus from D1 on every
+invocation (Dec 27 production logs: ~84–87k prediction reads per invocation).
+It now stores three **private, disposable, compressed** datasets in D1: race
+history strictly before yesterday, chart lines, and historical winners. Yesterday's
+race history, current entries/odds, news, missing chart fractions, model selection,
+locking and grading are read fresh on each monitor. The feature builder and model
+evaluation still run every time, so no picks are skipped.
+
+Source-table triggers invalidate the relevant manifest within the same mutation;
+a token/checksum prevents partial, corrupted or concurrently invalidated builds
+from becoming hits. Metadata is not rewritten for every historical edit: the first
+edit invalidates the manifest. Cold calls rebuild from the original records; no
+historical records are deleted or replaced. Each cache kind is limited to 4 MB
+of encoded payload (12 MB total), chunked below D1's individual row limit. New
+payloads are skipped when database size telemetry is unavailable or size reaches
+450 MB (keeping 50 MB headroom below the free database limit). Warm
+calls do not write cache rows. Cache hit/miss and prediction-stage D1 reads are
+logged. The engine only enables the cache once the two tables and all invalidation
+triggers exist. Set GitHub repository variable `REINMAN_MONITOR_HISTORY_CACHE=0`
+to bypass it without changing model behavior or requiring a database rollback.
+After changing the cached data representation, increment the format version in
+`history_cache.py`.
+
+Verify using actual scheduled runs after the next UTC quota reset; look for
+non-deferred monitor results all the way through the late racing window. Local
+tests check feature equality, historical corrections, yesterday's fresh data,
+day rollover, incomplete migrations, chart fraction changes, corrupt payloads,
+token invalidation and unchanged predictions. The read reduction on real data
+must be measured from D1 metadata, not inferred from local query counts.

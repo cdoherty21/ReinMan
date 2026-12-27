@@ -196,6 +196,7 @@ class D1Database(Database):
                     f"/d1/database/{database_id}/query")
         self.token = api_token
         self.account_id = account_id
+        self.size_bytes: int | None = None
         self._budget_day = ""
         self._budget_at = -1.0
         self._account_reads = self._account_writes = 0
@@ -255,8 +256,11 @@ class D1Database(Database):
                 if not payload.get("success"):
                     raise RuntimeError(f"D1 error: {payload.get('errors')}")
                 for res in payload["result"] or []:
-                    self.rows_written += int((res.get("meta") or {}).get("rows_written") or 0)
-                    self.rows_read += int((res.get("meta") or {}).get("rows_read") or 0)
+                    meta = res.get("meta") or {}
+                    self.rows_written += int(meta.get("rows_written") or 0)
+                    self.rows_read += int(meta.get("rows_read") or 0)
+                    size = meta.get("size_after")
+                    self.size_bytes = size if isinstance(size, int) and size > 0 else None
                 return payload["result"]
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:500]

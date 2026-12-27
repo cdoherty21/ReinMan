@@ -103,6 +103,10 @@ class WinnerHistory:
         return bisect.bisect_left(self.dates.get(key, []), before)
 
 
-def load(db: Database) -> WinnerHistory:
+def load(db: Database, *, use_cache: bool = False) -> WinnerHistory:
     db.execute(_TABLE)
-    return WinnerHistory(db.query("SELECT track_id, race_date, horse_key, data FROM historical_winners"))
+    fetch = lambda: db.query("SELECT track_id, race_date, horse_key, data FROM historical_winners")
+    if use_cache:
+        from .history_cache import read_through
+        return WinnerHistory(read_through(db, "winners", "", fetch))
+    return WinnerHistory(fetch())

@@ -312,7 +312,7 @@ def _pool_legs(race: dict, races_by_num: dict[int, dict]) -> list[tuple[str, lis
 
 def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | None = None,
                  only_changed: bool = False, fresh: dict | None = None, scope: dict | None = None,
-                 *, history_cache: dict | None = None) -> dict:
+                 *, history_cache: dict | None = None, use_monitor_cache: bool = False) -> dict:
     """Analyze every upcoming race on ``race_date``; record new snapshots."""
     now = now_iso()
     races = db.query("SELECT * FROM races WHERE race_date=? AND is_cancelled=0 AND status='scheduled' "
@@ -323,7 +323,7 @@ def predict_date(db: Database, race_date: str, changed: dict[str, list[str]] | N
     version, model, row = champion(db)
     artifact = json.loads(row["artifact"])
     if history_cache is None:
-        h = build_history(db, race_date)
+        h = build_history(db, race_date, use_monitor_cache=use_monitor_cache)
     else:
         h = build_history(db, race_date, previous=history_cache.get("previous"))
         history_cache["previous"] = (race_date, h)
