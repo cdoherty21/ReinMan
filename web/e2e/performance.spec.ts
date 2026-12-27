@@ -159,7 +159,7 @@ test("profitability competition shows ten paper strategies before results and op
   await expect(arena.getByRole("heading",{name:"No proven profitable strategy yet"})).toBeVisible();
   await expect(arena.getByRole("row")).toHaveCount(11);
   await expect(page.getByText(/Accuracy qualified; awaiting prospective profitability evidence/)).toBeVisible();
-  await expect(arena.getByText("Speed figures",{exact:true})).toBeVisible();
+  await expect(arena.getByRole("row", { name: /Speed figures/ })).toBeVisible();
   await arena.getByText("Explore strategy breakdowns and individual paper bets").click();
   await arena.getByRole("combobox",{name:"Paper strategy"}).selectOption("speed");
   await expect(arena.getByText("No paper opportunities recorded yet.")).toBeVisible();
