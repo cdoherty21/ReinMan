@@ -142,3 +142,10 @@ The arena runs inside existing prediction/grading jobs, not a new workflow.
 It yields to normal racing work at the background D1 threshold. One compact
 row per race and at most three summary updates per settled race avoid
 runner-level shadow writes or a full race-history scan for each page view.
+
+## Profitability competition
+
+Separate from model accuracy and the official champion, ten frozen, prospective
+paper win strategies are graded on actual official payouts. See
+[Paper strategy arena](PAPER_STRATEGY_ARENA.md) for rules, records, qualification
+checkpoints, missing-data handling and free-tier safeguards.

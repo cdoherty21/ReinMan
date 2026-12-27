@@ -23,7 +23,7 @@ import math
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import model_arena, postrace
+from . import model_arena, paper_strategies, postrace
 from .db import Database
 from .ingest import result_name_key, unambiguous_programs
 
@@ -265,5 +265,9 @@ def grade_all(db: Database) -> dict:
             db.insert("wager_grades", {"wager_id": w["wager_id"], **g})
             wg += 1
     model_arena.settle(db, res)
+    paper_done = paper_strategies.settle(db, res)
+    if paper_done:
+        import logging
+        logging.getLogger("reinman").info("Paper strategy races settled: %d", paper_done)
     return {"predictions_graded": graded, "wagers_graded": wg}
 

@@ -1,5 +1,6 @@
 // Rein Man Worker: private API + static app + scheduled locking.
 import { modelArena } from "./modelArena";
+import { paperStrategyArena, paperHistory } from "./paperStrategy";
 import { recordedMarket } from "./market";
 import { integrations } from "./integrations";
 import { stables } from "./stables";
@@ -546,7 +547,18 @@ const routes: [string, RegExp, Handler][] = [
         const match = m.kind === "ensemble" && m.train_window?.match(/; test \d{4}-\d{2}-\d{2}\.\.(\d{4}-\d{2}-\d{2})$/);
         return match ? [match[1]] : [];
       }).sort().at(-1) ?? null;
-      return json({ models, events, backtests, arena: await modelArena(env.DB, cutoff) });
+      const [arena, paper] = await Promise.all([modelArena(env.DB, cutoff), paperStrategyArena(env.DB)]);
+      return json({ models, events, backtests, arena, paper });
+    },
+  ],
+  [
+    "GET",
+    /^\/api\/paper-strategy\/history$/,
+    async (req, env) => {
+      const url = new URL(req.url), at = url.searchParams.get("at"), id = url.searchParams.get("id");
+      if (!at || !id || !Number.isFinite(Date.parse(at)) || id.length > 150) return json({ error: "Invalid paper ledger cursor" }, 400);
+      const table = await env.DB.prepare("SELECT 1 FROM sqlite_schema WHERE name='paper_strategy_races' AND type='table'").first();
+      return json(table ? await paperHistory(env.DB, {at,id}) : {recent:[],next_cursor:null});
     },
   ],
   [
