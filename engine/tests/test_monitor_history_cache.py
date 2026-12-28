@@ -185,3 +185,68 @@ def test_no_cache_write_without_storage_headroom(cards, monkeypatch, size):
     monkeypatch.setattr(remote, "execute", cards.execute)
     assert history_cache.read_through(remote, "winners", "", lambda: ["fresh"]) == ["fresh"]
     assert cards.scalar("SELECT COUNT(*) FROM monitor_history_manifest") == 0
+
+
+def test_large_repeated_programs_fit_losslessly_in_bounded_race_cache(cards, monkeypatch):
+    import base64
+    import random
+    import zlib
+
+    # Repeated large program blocks across many starts exceed zlib's window.
+    block = base64.b64encode(random.Random(7).randbytes(60_000)).decode()
+    rows = [{"horse_id": i, "extra": block} for i in range(100)]
+    raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
+    monkeypatch.setattr(history_cache, "MAX_ENCODED", 100_000)
+    monkeypatch.setattr(history_cache, "MAX_RACE_ENCODED", 300_000)
+    assert len(base64.b64encode(zlib.compress(raw))) > history_cache.MAX_RACE_ENCODED
+    assert history_cache.read_through(cards, "races", "2026-11-24", lambda: rows) == rows
+    assert cards.scalar("SELECT ready FROM monitor_history_manifest WHERE kind='races'") == 1
+    assert cards.scalar("SELECT payload FROM monitor_history_parts WHERE kind='races' AND part=0").startswith("xz:")
+    assert cards.scalar("SELECT parts FROM monitor_history_manifest WHERE kind='races'") > 1
+    writes = cards.rows_written
+    assert history_cache.read_through(cards, "races", "2026-11-24",
+                                     lambda: pytest.fail("warm cache read source")) == rows
+    assert cards.rows_written == writes
+
+
+def test_expanded_race_limit_does_not_relax_other_kinds(cards, monkeypatch):
+    import base64
+    import random
+    rows = [base64.b64encode(random.Random(9).randbytes(4096)).decode()]
+    monkeypatch.setattr(history_cache, "MAX_ENCODED", 100)
+    monkeypatch.setattr(history_cache, "MAX_RACE_ENCODED", 10_000)
+    assert history_cache.read_through(cards, "charts", "", lambda: rows) == rows
+    assert cards.scalar("SELECT ready FROM monitor_history_manifest WHERE kind='charts'") == 0
+    assert history_cache.read_through(cards, "races", "2026-11-24", lambda: rows) == rows
+    assert cards.scalar("SELECT ready FROM monitor_history_manifest WHERE kind='races'") == 1
+
+
+def test_race_cache_still_bypassed_if_payload_too_large(cards, monkeypatch):
+    monkeypatch.setattr(history_cache, "MAX_ENCODED", 1)
+    monkeypatch.setattr(history_cache, "MAX_RACE_ENCODED", 1)
+    assert history_cache.read_through(cards, "races", "2026-11-24", lambda: ["fresh"]) == ["fresh"]
+    assert cards.scalar("SELECT ready FROM monitor_history_manifest WHERE kind='races'") == 0
+    assert cards.scalar("SELECT COUNT(*) FROM monitor_history_parts") == 0
+
+
+def test_cache_storage_reserves_space_for_new_payload(cards, monkeypatch):
+    from reinman.db import D1Database
+    remote = D1Database("account", "db", "token")
+    remote.size_bytes = history_cache.CACHE_DB_CEILING - 10
+    monkeypatch.setattr(remote, "query", cards.query)
+    monkeypatch.setattr(remote, "execute", cards.execute)
+    assert history_cache.read_through(remote, "races", "2026-11-24", lambda: ["fresh"]) == ["fresh"]
+    assert cards.scalar("SELECT COUNT(*) FROM monitor_history_parts") == 0
+
+
+def test_xz_decoder_rejects_truncated_concatenated_and_oversized_payload(monkeypatch):
+    import base64
+    import lzma
+    raw = b'a' * 100
+    compressed = lzma.compress(raw, preset=3)
+    for payload in [compressed[:-1], compressed + compressed]:
+        with pytest.raises((ValueError, lzma.LZMAError)):
+            history_cache._decode("xz:" + base64.b64encode(payload).decode())
+    monkeypatch.setattr(history_cache, "MAX_RAW", 99)
+    with pytest.raises(ValueError):
+        history_cache._decode("xz:" + base64.b64encode(compressed).decode())
